@@ -4,6 +4,7 @@ Release notes the app shows on its System page (from Phase 8). One plain line pe
 
 ## 0.15.1
 
+- If you keep the points history on the Besu ledger, a new ledger now starts making blocks straight away. Before, it could sit still, so points never reached it. It also stops with a clear message if its key doesn't match the one it was set up with.
 - Control no longer says a device is confirmed while an allow rule of your own in AdGuard lets one of its blocked apps through. It shows Not confirmed and names the rule.
 - The part of Family time that faces the internet no longer holds your AdGuard password. Only the background service that changes AdGuard has it.
 

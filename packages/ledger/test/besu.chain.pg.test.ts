@@ -11,6 +11,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { activateContract, besuLedger, checkAgainstChain, DEFAULT_CHAIN_ID, deployFamilyLedger, familyLedgerAbi, indexPass, readArtifact, signerPass, viemChain, type ChainClient } from '../src/index.js';
 import { ledgerSuite } from './suite.js';
+import { waitForFirstBlock } from './wait-for-block.js';
 
 const url = process.env.DATABASE_URL;
 const rpcUrl = process.env.BESU_RPC_URL;
@@ -48,16 +49,9 @@ describe.skipIf(!url || !rpcUrl)('the Besu adapter on a real chain', () => {
     db = drizzle(pool, { schema }) as unknown as Db;
     await migrate(drizzle(pool), { migrationsFolder });
 
-    // The node takes a little while to make its first block.
-    let ready = false;
-    for (let i = 0; i < 120 && !ready; i++) {
-      try {
-        ready = (await fetch(rpcUrl!, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }) })).ok;
-      } catch {
-        await sleep(1000);
-      }
-    }
-    expect(ready).toBe(true);
+    // Deploy only once the validator is making blocks, not merely answering (ADR 0026).
+    const first = await waitForFirstBlock(rpcUrl!);
+    console.log(`besu.chain: block ${first} reached, deploying the contract`);
     const { bytecode } = readArtifact(artifactPath);
     const deployed = await deployFamilyLedger({ ...options, admin: privateKeyToAccount(generatePrivateKey()).address, bytecode });
     await activateContract(db, { address: deployed.address, chainId: deployed.chainId, version: '1', deployedBlock: deployed.blockNumber });
