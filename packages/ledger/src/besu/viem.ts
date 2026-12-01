@@ -2,7 +2,7 @@
 // (min-gas-price 0, zero base fee), so transactions are legacy ones at a gas price of zero with a
 // fixed gas limit, and the signer's account needs no balance.
 import { readFileSync } from 'node:fs';
-import { createPublicClient, createWalletClient, defineChain, http, TransactionReceiptNotFoundError, type Address, type Hex } from 'viem';
+import { createPublicClient, createWalletClient, defineChain, encodeEventTopics, http, numberToHex, TransactionReceiptNotFoundError, type Address, type Hex } from 'viem';
 import { nonceManager, privateKeyToAccount } from 'viem/accounts';
 import { familyLedgerAbi } from './abi.js';
 import type { ChainEvent } from './calls.js';
@@ -29,7 +29,9 @@ function clients(o: ViemOptions) {
     rpcUrls: { default: { http: [o.rpcUrl] } },
   });
   const account = privateKeyToAccount(o.privateKey, { nonceManager });
-  const publicClient = createPublicClient({ chain, transport: http(o.rpcUrl, { retryCount: 2 }) });
+  // No cached block number (ADR 0027): viem otherwise keeps eth_blockNumber for up to 4 s, so the
+  // indexer and the chain check would stop short of blocks whose receipts the signer has already seen.
+  const publicClient = createPublicClient({ chain, cacheTime: 0, transport: http(o.rpcUrl, { retryCount: 2 }) });
   const walletClient = createWalletClient({ chain, account, transport: http(o.rpcUrl, { retryCount: 0 }) });
   return { chain, account, publicClient, walletClient };
 }
@@ -78,7 +80,30 @@ export function viemChain(o: ViemOptions & { contract: Address }): ChainClient {
       }
       return out;
     },
-    balanceOf: (child, id) => publicClient.readContract({ address: o.contract, abi: familyLedgerAbi, functionName: 'balanceOf', args: [child, id] }),
+    async diagnose(fromBlock, toBlock) {
+      // The same eth_getLogs request events() sends (its first page), then looser ones, raw.
+      const topics = [familyLedgerAbi.filter((x) => x.type === 'event').flatMap((ev) => encodeEventTopics({ abi: [ev], eventName: ev.name }))];
+      const range = { fromBlock: numberToHex(fromBlock), toBlock: numberToHex(Math.min(toBlock, fromBlock + LOG_RANGE - 1)) };
+      const asks: [string, Record<string, unknown>][] = [
+        ['as events() asks', { address: o.contract, topics, ...range }],
+        ['address only, no topics', { address: o.contract, ...range }],
+        ['address only, earliest to latest', { address: o.contract, fromBlock: 'earliest', toBlock: 'latest' }],
+      ];
+      const out: string[] = [];
+      for (const [label, filter] of asks) {
+        const shown = JSON.stringify({ ...filter, topics: filter.topics ? `[${topics[0]!.length} event topics, first ${topics[0]![0]}]` : undefined });
+        try {
+          const logs = (await publicClient.request({ method: 'eth_getLogs', params: [filter as never] })) as { address: string; topics: string[]; blockNumber: string }[];
+          const first = logs[0] ? `; first from ${logs[0].address} in block ${Number(logs[0].blockNumber)}, topic0 ${logs[0].topics[0]}` : '';
+          out.push(`eth_getLogs ${label}: ${shown} returned ${logs.length} logs${first}`);
+        } catch (err) {
+          out.push(`eth_getLogs ${label}: ${shown} failed: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`);
+        }
+      }
+      return out;
+    },
+    balanceOf: (child, id, atBlock) =>
+      publicClient.readContract({ address: o.contract, abi: familyLedgerAbi, functionName: 'balanceOf', args: [child, id], ...(atBlock === undefined ? {} : { blockNumber: BigInt(atBlock) }) }),
     rate: (household, id) => publicClient.readContract({ address: o.contract, abi: familyLedgerAbi, functionName: 'rate', args: [household, id] }),
     async bonusRule(household) {
       const [pencePerBlock, weeklyCapPence] = await publicClient.readContract({ address: o.contract, abi: familyLedgerAbi, functionName: 'bonusRule', args: [household] });

@@ -4,7 +4,7 @@
 // can hold transactions "in the mempool" and see what a restart does with them.
 import { keccak256, toBytes, type Address, type Hex } from 'viem';
 import { TOKEN } from './abi.js';
-import type { ChainCall, ChainEvent } from './calls.js';
+import { effectOf, type ChainCall, type ChainEvent } from './calls.js';
 import { ChainRefusal, type ChainClient, type Receipt } from './client.js';
 
 interface Effect {
@@ -242,8 +242,15 @@ export function fakeChain(options: { manual?: boolean; contract?: Address } = {}
     async events(fromBlock, toBlock) {
       return events.filter((e) => e.blockNumber >= fromBlock && e.blockNumber <= toBlock);
     },
-    async balanceOf(child, id) {
-      return bal(child, id);
+    async balanceOf(child, id, atBlock) {
+      if (atBlock === undefined) return bal(child, id);
+      // As of a block: the contract's own events up to it, as an archive read would see the state.
+      let sum = 0;
+      for (const ev of events) {
+        const e = ev.blockNumber <= atBlock ? effectOf(ev) : null;
+        if (e && e.child === child.toLowerCase()) sum += id === TOKEN.TIME ? e.time : id === TOKEN.MONEY ? e.money : e.flex;
+      }
+      return BigInt(sum);
     },
     async rate(household, id) {
       return rates.get(`${household}:${id}`) ?? 0n;

@@ -27,9 +27,15 @@ export interface ChainClient {
   blockNumber(): Promise<number>;
   /** The contract's events in a block range, inclusive, in chain order. */
   events(fromBlock: number, toBlock: number): Promise<ChainEvent[]>;
-  balanceOf(child: Address, id: bigint): Promise<bigint>;
+  /** At the head, or as of `atBlock`, so a check reads balances and events at the same block (ADR 0027). */
+  balanceOf(child: Address, id: bigint, atBlock?: number): Promise<bigint>;
   rate(household: Hex, id: bigint): Promise<bigint>;
   bonusRule(household: Hex): Promise<{ pencePerBlock: bigint; weeklyCapPence: bigint }>;
+  /**
+   * When the chain and Postgres differ: what the event read asked the node and what came back,
+   * so a failure shows the cause without a debugger (ADR 0027). Only the real chain has one.
+   */
+  diagnose?(fromBlock: number, toBlock: number): Promise<string[]>;
 }
 
 /** A refusal from the contract, with its error name ("RefUsed", "ERC1155InsufficientBalance"). */

@@ -82,6 +82,25 @@ describe('the Besu adapter', () => {
     }
   });
 
+  it('checks as of one block: an entry mined after it is on its way, and balances are read at it', async () => {
+    // ADR 0027: the head the check reads can be a block behind a receipt the signer has already seen.
+    const s = await setup();
+    try {
+      const pg = postgresLedger(s.db);
+      const base = { householdId: s.householdId, childId: s.childId, at };
+      await pg.allocateAllowance({ ...base, ref: 'week:1', reason: 'Weekly time', minutes: 420 });
+      await pg.spendTime({ ...base, ref: 'grant:1', reason: 'Roblox', minutes: 30 });
+      await activateContract(s.db, { address: s.chain.contract, chainId: 1, version: '1', deployedBlock: 1 });
+      await drain(s.db, s.chain);
+      const behind: ChainClient = { ...s.chain, blockNumber: async () => (await s.chain.blockNumber()) - 1 };
+      expect(await checkAgainstChain(s.db, behind)).toMatchObject({ ok: true, entries: 2, events: 1, waiting: 1, problems: [] });
+      // At the head itself everything is on the chain.
+      expect(await checkAgainstChain(s.db, s.chain)).toMatchObject({ ok: true, entries: 2, events: 2, waiting: 0 });
+    } finally {
+      await s.handle.close();
+    }
+  });
+
   it('answers at once, and the chain catches up', async () => {
     const chain = fakeChain({ manual: true });
     const s = await setup(chain);

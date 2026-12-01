@@ -2,7 +2,7 @@
 // and records each entry's confirmation. Idempotent on block number and log index, so reading a
 // range twice changes nothing. QBFT blocks are final, so one confirmation is enough.
 import { households, ledgerConfirmations, ledgerContracts, ledgerEntries, ledgerTx, people, type Db } from '@family-time/db';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, gt, inArray, or } from 'drizzle-orm';
 import type { Address } from 'viem';
 import { TOKEN } from './abi.js';
 import { childAddress, effectOf, refHash, type ChainEvent } from './calls.js';
@@ -46,6 +46,8 @@ export interface ChainCheck {
   /** Entries still waiting to be sent or mined: not problems, just not there yet. */
   waiting: number;
   problems: string[];
+  /** Only when there are problems and the chain can say: the event read's request and results (ADR 0027). */
+  diagnostics?: string[];
 }
 
 /**
@@ -61,10 +63,13 @@ export async function checkAgainstChain(db: Db, chain: ChainClient): Promise<Cha
   const events = (await chain.events(c.deployedBlock, latest)).map((ev: ChainEvent) => ({ ev, e: effectOf(ev) })).filter((x) => x.e);
   const onChain = new Map(events.map(({ ev, e }) => [e!.ref, { ...e!, name: ev.name }]));
   const entries = await db.select().from(ledgerEntries);
+  // The check is as of block `latest`, all of it (ADR 0027): an entry still to be sent, or mined
+  // after that block, is on its way, and the balances below are read at that block too. Everything
+  // mined up to it must be on the chain, exactly.
   const waitingRows = await db
     .select({ entryId: ledgerTx.entryId })
     .from(ledgerTx)
-    .where(and(eq(ledgerTx.contractId, c.id), inArray(ledgerTx.status, ['pending', 'sent'])));
+    .where(and(eq(ledgerTx.contractId, c.id), or(inArray(ledgerTx.status, ['pending', 'sent']), and(eq(ledgerTx.status, 'mined'), gt(ledgerTx.blockNumber, latest)))));
   const waiting = new Set(waitingRows.map((r) => r.entryId));
   const problems: string[] = [];
   const seen = new Set<string>();
@@ -96,10 +101,19 @@ export async function checkAgainstChain(db: Db, chain: ChainClient): Promise<Cha
   for (const k of kids) {
     const a = childAddress(k.id).toLowerCase() as Address;
     const t = totals.get(a) ?? { time: 0, money: 0, flex: 0 };
-    const [time, money, flex] = await Promise.all([chain.balanceOf(a, TOKEN.TIME), chain.balanceOf(a, TOKEN.MONEY), chain.balanceOf(a, TOKEN.FLEX)]);
+    const [time, money, flex] = await Promise.all([chain.balanceOf(a, TOKEN.TIME, latest), chain.balanceOf(a, TOKEN.MONEY, latest), chain.balanceOf(a, TOKEN.FLEX, latest)]);
     if (Number(time) !== t.time || Number(money) !== t.money || Number(flex) !== t.flex) {
       problems.push(`A child's balances on the contract (${time}/${money}/${flex}) are not what its events add up to (${t.time}/${t.money}/${t.flex}).`);
     }
   }
-  return { ok: problems.length === 0, entries: entries.length, events: onChain.size, waiting: waiting.size, problems };
+  const result: ChainCheck = { ok: problems.length === 0, entries: entries.length, events: onChain.size, waiting: waiting.size, problems };
+  if (problems.length && chain.diagnose) {
+    result.diagnostics = [`contract ${chain.contract}, deployed in block ${c.deployedBlock}, latest block ${latest}, ${events.length} entry events read`];
+    try {
+      result.diagnostics.push(...(await chain.diagnose(c.deployedBlock, latest)));
+    } catch (err) {
+      result.diagnostics.push(`the diagnosis itself failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return result;
 }

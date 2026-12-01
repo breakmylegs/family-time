@@ -89,6 +89,7 @@ describe.skipIf(!url || !rpcUrl)('the Besu adapter on a real chain', () => {
       close: async () => {
         await drain();
         const check = await checkAgainstChain(db, chain);
+        if (check.diagnostics) console.log(`besu.chain diagnostics:\n  ${check.diagnostics.join('\n  ')}`);
         expect(check.problems).toEqual([]);
         expect(check.waiting).toBe(0);
       },

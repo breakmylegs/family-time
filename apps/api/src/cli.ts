@@ -253,6 +253,10 @@ async function run(db: Db, command: string, args: ReturnType<typeof flags>): Pro
       }
       console.log(`The chain does not match Postgres (${c.problems.length} problems):`);
       for (const p of c.problems.slice(0, 20)) console.log(`  ${p}`);
+      if (c.diagnostics) {
+        console.log('What the node was asked and answered:');
+        for (const d of c.diagnostics) console.log(`  ${d}`);
+      }
       return 1;
     }
     case 'ledger-status': {
