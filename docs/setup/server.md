@@ -4,7 +4,7 @@ For the owner. Run these on the Proxmox VM (Ubuntu 24.04), as root (`sudo su -`)
 
 ## What you need first
 
-- An Ubuntu 24.04 VM. Not Docker inside an unprivileged LXC.
+- An Ubuntu 24.04 VM. Not Docker inside an unprivileged LXC. 2 vCPU and 3 GB of memory with 2 GB of swap is enough for everything, the Besu ledger and the bundled AdGuard included (ADR 0028). At rest it uses about half of that; deploying, which builds and tests on the server, is what needs the rest.
 - Docker Engine with the Compose plugin, from Docker's own apt repository (`docker compose version` must work).
 - `git`, `openssl` and `curl` (`apt install git openssl curl`).
 - Your AdGuard Home, if you have one already (the default, ADR 0022): its address as this VM reaches it, a user for Family time and its password, and version v0.107.79 or a later 0.107 release. [AdGuard and the home network](network.md) lists exactly what it needs. Without one, Family time can run its own: the bundled AdGuard.
@@ -87,6 +87,20 @@ Copy it again after an update that changes it (0.14.0 did): it starts the stack 
 
 ```bash
 cd /opt/family-time && ./scripts/update.sh
+```
+
+## What it uses
+
+`measure.sh` prints, in full, the memory and processor each part uses, the Besu ledger's size and how many blocks it makes, the database's size, Docker's disk use, and how the ledger and the database grow per day. It only reads: it changes nothing.
+
+```bash
+cd /opt/family-time && ./scripts/measure.sh
+```
+
+To see the most a deploy uses, run this in a second terminal while `update.sh` runs. It stops after 90 minutes, or when you press Ctrl-C:
+
+```bash
+cd /opt/family-time && ./scripts/measure.sh --watch 5400
 ```
 
 ## Moving to main after a phase is approved

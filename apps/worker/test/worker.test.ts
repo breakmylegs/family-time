@@ -72,6 +72,53 @@ describe('control jobs', () => {
   });
 });
 
+describe('waking on NOTIFY (ADR 0028)', () => {
+  it('runs a job the api sends at once, long before its backstop poll', async () => {
+    handle = await testDb();
+    const lines: string[] = [];
+    const skipped = () => lines.filter((l) => JSON.parse(l).event === 'reconcile_skipped').length;
+    worker = await startWorker({
+      boss: new PgBoss({ db: fromPglite(handle.client), useListenNotify: true }),
+      db: handle.db,
+      commit: 'abc123',
+      now: () => new Date('2026-10-26T18:32:00Z'),
+      log: jsonLog('worker', 'debug', (l) => lines.push(l)),
+      // Polling alone would take up to 30 seconds to see the job.
+      pollingIntervalSeconds: 30,
+      notifyPollingIntervalSeconds: 30,
+    });
+    // The worker's own reconcile on start, then one sent the way the api sends it.
+    await until(async () => (skipped() >= 1 ? true : undefined));
+    const api = new PgBoss({ db: fromPglite(handle.client), supervise: false, schedule: false });
+    await api.start();
+    try {
+      const sent = Date.now();
+      await api.send('reconcile', {}, { singletonKey: 'change' });
+      await until(async () => (skipped() >= 2 ? true : undefined), 5_000);
+      expect(Date.now() - sent).toBeLessThan(5_000);
+    } finally {
+      await api.stop({ graceful: false });
+    }
+  });
+});
+
+describe('queues from before NOTIFY (ADR 0028)', () => {
+  it('switches NOTIFY on for queues that already exist', async () => {
+    handle = await testDb();
+    const old = new PgBoss({ db: fromPglite(handle.client) });
+    await old.start();
+    await old.createQueue('reconcile', { policy: 'singleton' });
+    await old.createQueue('heartbeat');
+    expect((await old.getQueue('reconcile'))?.notify).toBeFalsy();
+    await old.stop({ graceful: false });
+    const boss = new PgBoss({ db: fromPglite(handle.client) });
+    worker = await startWorker({ boss, db: handle.db, commit: 'abc123', now: () => new Date(), log: jsonLog('worker', 'error', () => undefined), pollingIntervalSeconds: 0.5 });
+    expect((await boss.getQueue('reconcile'))?.notify).toBe(true);
+    expect((await boss.getQueue('reconcile'))?.policy).toBe('singleton');
+    expect((await boss.getQueue('heartbeat'))?.notify).toBe(true);
+  });
+});
+
 describe('jsonLog', () => {
   it('writes the shared line shape and drops lines below the level', () => {
     const lines: string[] = [];

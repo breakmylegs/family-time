@@ -350,7 +350,10 @@ roll_back() {
   exit "$EXIT_ROLLBACK_FAILED"
 }
 
-# prune KEEP...: removes family-time images except the tags given, and every test image.
+# prune KEEP...: removes family-time images except the tags given, and every test image. Then
+# the layers nothing uses any more, and build cache unused for a week (ADR 0028): each build on the
+# server adds to both, and neither went before. A week keeps the dependency store and recent layers,
+# so the next build does not download everything again. Never volumes, never a running image.
 prune() {
   local keep=" $* " t
   while read -r t; do
@@ -360,6 +363,8 @@ prune() {
       *) run_logged docker image rm "family-time:$t" || true ;;
     esac
   done < <(docker image ls family-time --format '{{.Tag}}' 2>/dev/null)
+  run_logged docker image prune --force || true
+  run_logged docker builder prune --force --filter until=168h || true
 }
 
 main "$@"

@@ -471,6 +471,10 @@ case_19() {
   expect_call "image rm family-time:test-$tag"
   expect_no_call "image rm family-time:aaaaaaaaaaaa"
   expect_no_call "image rm family-time:$tag "
+  # ADR 0028: unused layers, and build cache untouched for a week, after the old tags; never volumes.
+  expect_call "image prune --force"
+  expect_call "builder prune --force --filter until=168h"
+  expect_no_call "volume (rm|prune)|system prune"
   end_case
 }
 

@@ -53,6 +53,7 @@ case "$args" in
   *" compose -f deploy/compose.yml stop "*) exit 0 ;;
   *" image ls "*) printf '%s\n' ${SHIM_IMAGES:-}; exit 0 ;;
   *" image rm "*) exit 0 ;;
+  *" image prune --force "* | *" builder prune --force --filter until=168h "*) exit 0 ;;
 esac
 echo "fake docker: no rule for: $*" >&2
 exit 99

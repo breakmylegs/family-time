@@ -70,3 +70,4 @@ So a lone validator with `--p2p-enabled=false` on Besu 26.10.2 never makes a blo
 - Each start runs two short Besu commands for the check (export the address, decode extraData), which adds a few seconds to the node's start on a slow server.
 - Besu logs `Unable to find sync target. Waiting for 5 peers minimum` every 10 s. That is expected with no peers and does not stop block production.
 - If a later Besu stops tying block production to the synchronizer, P2P could go back off. The check and the readiness wait would show a regression at once either way.
+- Note, 2 December 2026 (ADR 0028): the check now runs its two commands only when the key or the genesis has changed since it last passed, and with a light JVM, so an ordinary restart costs no extra Java start-ups. It is otherwise unchanged and still stops a mismatched key. `start.sh` now changes an existing genesis in one guarded way only: it adds `emptyblockperiodseconds`, keeping the old file.

@@ -2,11 +2,13 @@
 
 Family time keeps its ledger in Postgres, sealed in a hash chain. You can also have it written to a private blockchain on your server, for learning (ADR 0014). It changes nothing the family sees, and it is off unless you switch it on.
 
-Besu needs about 2 to 3 GB of memory. Check the server has room first:
+Besu is allowed up to 768 MB of memory, and usually uses well under half of that (ADR 0028). It makes a block within five seconds of anything to record, and otherwise one an hour, so it barely grows while the family is quiet. Check the server has room first:
 
 ```bash
 free -h
 ```
+
+`./scripts/measure.sh` shows what it really uses once it is running, with the chain's size and how fast it grows.
 
 ## Switch it on
 

@@ -11,7 +11,9 @@ const log = jsonLog('worker', process.env.LOG_LEVEL ?? 'info');
 const config = connectionConfig();
 const pool = new pg.Pool({ ...config, max: 5 });
 const db = drizzle(pool, { schema }) as unknown as Db;
-const boss = new PgBoss({ ...config, max: 5 } as ConstructorParameters<typeof PgBoss>[0]);
+// LISTEN/NOTIFY (ADR 0028): a sent job wakes its worker at once, so the queues poll only as a
+// backstop. The listener holds one connection of its own, hence one more than before.
+const boss = new PgBoss({ ...config, max: 6, useListenNotify: true, notifyHeartbeatIntervalMs: 60_000 } as ConstructorParameters<typeof PgBoss>[0]);
 
 // AdGuard's admin API: the household's own AdGuard on the home network (the default), or the
 // bundled one on the internal network (ADR 0022). ADGUARD_URL and ADGUARD_USER come from

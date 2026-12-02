@@ -10,6 +10,9 @@ services:
       POSTGRES_USER: family_time
       POSTGRES_DB: family_time
       POSTGRES_PASSWORD: throwaway
+    # Its data is on a tmpfs and thrown away (ADR 0028): durability settings would only cost the
+    # server CPU and disk during the deploy. Connections stay at the default, for the tests' pools.
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "jit=off", "-c", "shared_buffers=64MB"]
     tmpfs:
       - /var/lib/postgresql
     healthcheck:
@@ -29,16 +32,20 @@ services:
       - /opt/adguardhome/conf
     networks: [test]
 
-  # A throwaway single-validator Besu, the same start script as the live one, with one-second
-  # blocks so the ledger's real-chain tests are quick. Its key is made fresh in its temporary
-  # folder. No route out and no published port.
+  # A throwaway single-validator Besu, the same start script and JVM settings as the live one, with
+  # one-second blocks so the ledger's real-chain tests are quick, and the live chain's empty-block
+  # period (ADR 0028), so the tests run against blocks made only for transactions, as live. Block 1
+  # comes at once: the genesis is dated 1970, so its empty period is long over. Its key is made
+  # fresh in its temporary folder. No route out and no published port.
   besu:
     image: hyperledger/besu:26.10.2
     entrypoint: ["/bin/bash", "/besu-setup/start.sh"]
     environment:
       BLOCK_SECONDS: "1"
+      EMPTY_BLOCK_SECONDS: "3600"
       BESU_DATA: /opt/besu/data
-      JAVA_OPTS: -Xmx1g
+      BESU_OPTS: -Xms64m -Xmx384m -XX:+UseSerialGC -XX:MaxMetaspaceSize=192m -XX:ReservedCodeCacheSize=96m -XX:MaxDirectMemorySize=64m -Xss512k -XX:+ExitOnOutOfMemoryError
+      MALLOC_ARENA_MAX: "2"
     volumes:
       - ./besu:/besu-setup:ro
       - type: tmpfs

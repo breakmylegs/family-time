@@ -1,6 +1,11 @@
 # The production stack. Run it through scripts/update.sh, which sets IMAGE_TAG, or through the
 # systemd unit, which reads the tag update.sh last deployed from deploy/.state/image.env.
-# Memory limits are sized so the whole stack, with the bundled AdGuard and Besu, fits a Pi 5 with 8 GB.
+#
+# Sized for one household on a small, always-on server (ADR 0028): every service has a memory and a
+# CPU limit, so no one part can starve the others or the host. With the bundled AdGuard and Besu
+# the limits add up to 1.75 GB, and the stack uses well under that at rest. No service may
+# have more than one CPU, so on a two-core server one always stays free.
+# scripts/measure.sh prints what each one really uses.
 name: family-time
 
 x-app: &app
@@ -63,41 +68,88 @@ services:
       POSTGRES_DB: family_time
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     secrets: [postgres_password]
+    # A household's database is tens of megabytes (ADR 0028). Connections: the api 13, the worker
+    # 11, migrate, an ft.sh command and a backup's pg_dump at once still leave room under 40. No
+    # parallel query or JIT: two cores and small queries, where both only cost memory. Checkpoints
+    # and autovacuum wake less often; pg-boss's busy job tables are still vacuumed every few minutes.
+    command:
+      - postgres
+      - -c
+      - max_connections=40
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - wal_buffers=4MB
+      - -c
+      - min_wal_size=64MB
+      - -c
+      - max_wal_size=256MB
+      - -c
+      - checkpoint_timeout=15min
+      - -c
+      - jit=off
+      - -c
+      - max_worker_processes=4
+      - -c
+      - max_parallel_workers=0
+      - -c
+      - max_parallel_workers_per_gather=0
+      - -c
+      - max_parallel_maintenance_workers=0
+      - -c
+      - autovacuum_max_workers=2
+      - -c
+      - autovacuum_naptime=2min
+      - -c
+      - huge_pages=off
     volumes:
       # Postgres 18 keeps its data in a versioned folder under this path.
       - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U family_time -d family_time"]
-      interval: 5s
+      interval: 10s
       timeout: 3s
       retries: 20
     networks: [internal]
-    mem_limit: 512m
-    shm_size: 128m
+    mem_limit: 256m
+    cpus: 1.0
+    shm_size: 64m
     logging: *logging
 
   migrate:
     <<: *app
     restart: "no"
-    command: ["node", "packages/db/dist/migrate.js"]
+    # Each service caps Node's heap below its container limit (ADR 0028), so the garbage collector
+    # works before the kernel's OOM killer would.
+    command: ["node", "--max-old-space-size=128", "packages/db/dist/migrate.js"]
     depends_on:
       postgres:
         condition: service_healthy
     networks: [internal]
-    mem_limit: 256m
+    mem_limit: 192m
+    cpus: 1.0
 
   api:
     <<: *app
+    command: ["node", "--max-old-space-size=160", "apps/api/dist/index.js"]
     depends_on:
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    # Every 30 s, not 10 (ADR 0028): each check starts a Node process of its own. Three misses in a
+    # row (90 s) still mark it unhealthy; update.sh waits up to 180 s for the first healthy check.
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-      interval: 10s
+      interval: 30s
       timeout: 5s
-      retries: 6
+      retries: 3
       start_period: 40s
     # Only the public half of the alerts key: the worker alone sends alerts (ADR 0017).
     # No AdGuard password (ADR 0022): the api faces the internet, and that password controls the home's
@@ -118,11 +170,12 @@ services:
       ai: {}
       proxy:
         aliases: [family-time-api]
-    mem_limit: 384m
+    mem_limit: 256m
+    cpus: 1.0
 
   worker:
     <<: *app
-    command: ["node", "apps/worker/dist/index.js"]
+    command: ["node", "--max-old-space-size=112", "apps/worker/dist/index.js"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -135,7 +188,8 @@ services:
     # commands run in this service for that reason (scripts/ft.sh).
     networks: [internal, egress, ledger]
     secrets: [postgres_password, adguard_password, adguard_ca.pem, vapid_private.pem, ledger_signer_key]
-    mem_limit: 256m
+    mem_limit: 192m
+    cpus: 0.5
 
   # The bundled AdGuard, only with the adguard-bundled profile (ADR 0022): by default Family time uses
   # an AdGuard already running elsewhere on the home network, and this never starts. When chosen,
@@ -158,10 +212,11 @@ services:
         aliases: [adguard]
       egress: {}
     mem_limit: 256m
+    cpus: 0.5
     logging: *logging
 
   # The Besu ledger (ADR 0014), only with the ledger-besu profile: a single QBFT validator, free
-  # gas, five-second blocks. Its RPC answers on the internal network only and nothing is
+  # gas, a block within five seconds of a transaction and otherwise one an hour (ADR 0028). Its RPC answers on the internal network only and nothing is
   # published, so nothing outside the stack can reach it. The validator key is a Docker secret
   # init.sh made; the chain lives in its own volume, which backups snapshot (Phase 8).
   # Works out the ledger signer's address, once, with no network, so the node can refuse every
@@ -177,12 +232,13 @@ services:
     entrypoint: ["/bin/bash", "/besu-setup/allowlist.sh"]
     environment:
       LEDGER_SIGNER_KEY_FILE: /run/secrets/ledger_signer_key
-      JAVA_OPTS: -Xmx256m
     secrets: [ledger_signer_key]
     volumes:
       - ./besu:/besu-setup:ro
       - besu-permissions:/permissions
-    mem_limit: 512m
+    # One short Java command at most, and none when the signer key has not changed (ADR 0028).
+    mem_limit: 256m
+    cpus: 1.0
     logging: *logging
 
   besu:
@@ -203,10 +259,18 @@ services:
     security_opt: ["no-new-privileges:true"]
     entrypoint: ["/bin/bash", "/besu-setup/start.sh"]
     environment:
+      # A block within five seconds of a transaction; with none waiting, one an hour (ADR 0028).
       BLOCK_SECONDS: "5"
+      EMPTY_BLOCK_SECONDS: "3600"
       BESU_DATA: /opt/besu/data
       BESU_NODE_KEY_FILE: /run/secrets/besu_node_key
-      JAVA_OPTS: -Xmx2g
+      # The JVM for one household's chain (ADR 0028): a small heap, the serial collector (no GC
+      # threads to spare on two cores), and caps on the memory outside the heap. Out of memory
+      # restarts the container rather than limping on; scripts/measure.sh shows how close it runs.
+      BESU_OPTS: -Xms64m -Xmx384m -XX:+UseSerialGC -XX:MaxMetaspaceSize=192m -XX:ReservedCodeCacheSize=96m -XX:MaxDirectMemorySize=64m -Xss512k -XX:+ExitOnOutOfMemoryError
+      # Two glibc arenas, not one per core per thread: the JVM's ~50 threads otherwise spread native
+      # memory over many of them.
+      MALLOC_ARENA_MAX: "2"
     secrets: [besu_node_key]
     volumes:
       - ./besu:/besu-setup:ro
@@ -216,7 +280,10 @@ services:
     networks:
       ledger:
         aliases: [besu]
-    mem_limit: 3g
+    # Measured (ADR 0028): the JVM commits about 190 MB after a load, 34 MB of it live heap. The
+    # limit covers the whole 384 MB heap, the JVM's other caps and RocksDB, with room to spare.
+    mem_limit: 768m
+    cpus: 1.0
     pids_limit: 512
     logging: *logging
 

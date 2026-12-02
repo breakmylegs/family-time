@@ -4,6 +4,8 @@ Release notes the app shows on its System page (from Phase 8). One plain line pe
 
 ## 0.15.1
 
+- Family time asks much less of the server it runs on. It needs about half the memory it did, and does far less while nobody is using it. The Besu ledger now makes a block only when there are points to record (or once an hour), instead of every five seconds, so it barely grows when the family is quiet. Nothing you see changes.
+- `./scripts/measure.sh` shows what Family time is using on your server: memory and processor for each part, how big the ledger and the database are, and how fast they grow.
 - If you keep the points history on the Besu ledger, the nightly check no longer says points are missing from the ledger when they were only added in the last few seconds. When it does find a difference, `./scripts/ft.sh ledger-check` now says what it asked the ledger and what came back.
 - If you keep the points history on the Besu ledger, a new ledger now starts making blocks straight away. Before, it could sit still, so points never reached it. It also stops with a clear message if its key doesn't match the one it was set up with.
 - Control no longer says a device is confirmed while an allow rule of your own in AdGuard lets one of its blocked apps through. It shows Not confirmed and names the rule.

@@ -11,6 +11,31 @@ fails() { [[ ",${SHIM_FAIL:-}," == *",$1,"* ]]; }
 args=" $* "
 
 case "$args" in
+  # scripts/measure.sh. $SHIM_BLOCK is the chain's height, $SHIM_CHAIN_BYTES its folder's size.
+  " version --format "*) echo 29.1.0; exit 0 ;;
+  " compose version --short ") echo 2.40.0; exit 0 ;;
+  *" ps -q --filter label=com.docker.compose.project=family-time "*) printf 'c1\nc2\n'; exit 0 ;;
+  " inspect -f "*" c1 ") echo "/family-time-besu-1 memory limit 1073741824 bytes, cpus 1000000000 (billionths)"; exit 0 ;;
+  " inspect -f "*" c2 ") echo "/family-time-postgres-1 memory limit 268435456 bytes, cpus 1000000000 (billionths)"; exit 0 ;;
+  *" ps --status running -q besu "*) fails besudown || echo b35u01; exit 0 ;;
+  *" exec -T worker node -e fetch('http://besu:8545'"*) echo "${SHIM_BLOCK:-42}"; exit 0 ;;
+  " stats --no-stream --format "*)
+    printf 'family-time-besu-1 612.5MiB / 1GiB 1.50%%\nfamily-time-postgres-1 48.25MiB / 256MiB 0.10%%\nfamily-time-api-1 1.1GiB / 2GiB 0.30%%\n'
+    exit 0 ;;
+  " stats --format "*)
+    printf '\033[2J\033[Hfamily-time-besu-1 600MiB / 1GiB 2.00%%\nfamily-time-postgres-1 48MiB / 256MiB 0.20%%\n'
+    printf '\033[2J\033[Hfamily-time-besu-1 610MiB / 1GiB 1.00%%\nfamily-time-postgres-1 49MiB / 256MiB 0.40%%\n'
+    exit 0 ;;
+  *" exec -T besu sh -c grep -o "*) echo '"qbft": { "emptyblockperiodseconds": 3600, "blockperiodseconds": 5, "epochlength": 30000, "requesttimeoutseconds": 10 }'; exit 0 ;;
+  *" exec -T besu sh -c test -e "*) echo yes; exit 0 ;;
+  *" exec -T besu du -sb /opt/besu/data/chain "*) printf '%s\t/opt/besu/data/chain\n' "${SHIM_CHAIN_BYTES:-5000000}"; exit 0 ;;
+  *" exec -T postgres psql "*"pg_database_size"*) echo "${SHIM_PG_BYTES:-9000000}"; exit 0 ;;
+  *" exec -T postgres psql "*"pg_stat_activity"*) echo 12; exit 0 ;;
+  *" exec -T postgres psql "*"pg_settings"*) echo "jit=off, max_connections=40, shared_buffers=81928kB"; exit 0 ;;
+  *" exec -T postgres psql "*"pg_total_relation_size"*) printf 'ledger_entries 1048576\njob 524288\n'; exit 0 ;;
+  *" exec -T postgres psql "*"from ledger_contracts"*) fails nocontract || echo "0x000000000000000000000000000000000000f00d 1 t"; exit 0 ;;
+  *" exec -T postgres psql "*"from ledger_tx"*) echo "mined 10"; exit 0 ;;
+  " system df ") printf 'TYPE TOTAL ACTIVE SIZE RECLAIMABLE\nImages 4 3 1.2GB 300MB (25%%)\nBuild Cache 40 0 2.5GB 2.5GB\n'; exit 0 ;;
   *" ps --status running -q postgres "*) fails pgdown || echo 3f2a1b; exit 0 ;;
   *" exec -T postgres pg_dump "*) fails dump && exit 1; head -c "${SHIM_DUMP_BYTES:-20000}" /dev/zero | tr '\0' 'x'; exit 0 ;;
   *" exec -T postgres pg_restore --list "*)

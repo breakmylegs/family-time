@@ -17,7 +17,7 @@ chmod +x "$SHIMS"/* 2>/dev/null || true
 passed=0
 failed=0
 cases=0
-sections=" ${*:-backup restore verify} "
+sections=" ${*:-backup restore verify measure} "
 wants() { [[ "$sections" == *" $1 "* ]]; }
 
 new_case() {
@@ -312,6 +312,71 @@ end_case
 new_case "an api that does not answer is unreachable, never a pass"
 probe_closed
 run verify.sh FT_PORT_PROBE="$C/probe" SHIM_FAIL=api
+expect_rc 2
+end_case
+fi
+
+if wants measure; then
+echo "verify-ops: measure.sh"
+
+measure_case() {
+  new_case "$1"
+  cp "$REPO/scripts/measure.sh" "$H/scripts/"
+  printf 'LEDGER_ADAPTER=besu\nCOMPOSE_PROFILES=ledger-besu\n' > "$H/deploy/.state/ledger.env"
+}
+
+measure_case "reports every container, the chain, Postgres and Docker's disk, in full"
+run measure.sh -- --sample 1
+expect_rc 0
+for s in "when and what" "host" "containers: limits" "containers: memory now" "Besu ledger" "Postgres" "Docker disk use" "growth per day"; do expect_out "^===== $s"; done
+expect_out "deployed: abc123def456"
+expect_out "docker: 29.1.0; compose: 2.40.0"
+expect_out "family-time-besu-1 memory limit 1073741824 bytes"
+# Two readings of besu, 2% and 1%: averaged, with the last memory reading.
+expect_out "family-time-besu-1 mem 610MiB cpu-avg 1.50% \(2 readings\)"
+expect_out "block now: 42"
+expect_out "genesis qbft settings: \"qbft\": \{ \"emptyblockperiodseconds\": 3600"
+expect_out "chain folder: 5000000 bytes"
+expect_out "database: 9000000 bytes"
+expect_out "settings: jit=off, max_connections=40"
+expect_out "  0x000000000000000000000000000000000000f00d 1 t"
+expect_out "Build Cache 40 0 2.5GB"
+expect_out "the first report an hour or more old is the baseline"
+[ "$(wc -l < "$H/.deploy/measure/history.tsv")" = 2 ] || fail_check "history.tsv should hold a header and one report"
+expect_call "exec -T postgres psql -U family_time -d family_time -At"
+expect_no_call " (stop|rm|down|up|restart|kill) "
+end_case
+
+measure_case "works out growth per day from a report a day older"
+mkdir -p "$H/.deploy/measure"
+printf 'epoch\tchain_bytes\tblock\tpg_bytes\n%s\t4000000\t18\t8000000\n' "$(( $(date -u +%s) - 86400 ))" > "$H/.deploy/measure/history.tsv"
+run measure.sh SHIM_CHAIN_BYTES=5000000 SHIM_BLOCK=42 SHIM_PG_BYTES=9000000 -- --sample 0
+expect_rc 0
+expect_out "chain: (99[0-9]{4}|100[0-9]{4}) bytes a day, 2[34] blocks a day"
+expect_out "database: (99[0-9]{4}|100[0-9]{4}) bytes a day"
+[ "$(wc -l < "$H/.deploy/measure/history.tsv")" = 3 ] || fail_check "the report was not added to history.tsv"
+end_case
+
+measure_case "says when Besu is not running, and still reports the rest"
+run measure.sh SHIM_FAIL=besudown -- --sample 0
+expect_rc 0
+expect_out "not running \(the ledger-besu profile is off"
+expect_out "database: 9000000 bytes"
+expect_no_call "exec -T besu"
+end_case
+
+measure_case "watches for the peak, per container and for the host"
+run measure.sh -- --watch 1
+expect_rc 0
+expect_out "^===== peaks"
+expect_out "family-time-besu-1 peak 612.5 MiB"
+# 1.1 GiB is 1126.4 MiB: units are converted, not read as MiB.
+expect_out "family-time-api-1 peak 1126.4 MiB"
+expect_out "host used memory peak: [0-9]+ MiB"
+end_case
+
+measure_case "refuses an option it does not know"
+run measure.sh -- --everything
 expect_rc 2
 end_case
 fi

@@ -22,7 +22,9 @@ const build = readBuildInfo();
 const staticDir = process.env.PARENT_DIST ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'parent', 'dist');
 
 // After every change, a reconcile job: the worker picks it up within seconds.
-const boss = new PgBoss({ ...connectionConfig(), max: 2 } as ConstructorParameters<typeof PgBoss>[0]);
+// The api only sends jobs: the worker's instance runs pg-boss's maintenance and schedules, so this
+// one does neither (ADR 0028). A job sent here still NOTIFYs the worker at once.
+const boss = new PgBoss({ ...connectionConfig(), max: 2, supervise: false, schedule: false } as ConstructorParameters<typeof PgBoss>[0]);
 boss.on('error', (err: Error) => console.error(JSON.stringify({ level: 'error', app: 'family-time', service: 'api', event: 'queue_error', error: err.message })));
 await boss.start();
 const notifyChange = async () => {
