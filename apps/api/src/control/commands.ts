@@ -2,7 +2,7 @@
 // apply a rule differently. They write our own tables only. AdGuard is written by the reconciler,
 // which `notifyChange` wakes straight away (ADR 0010).
 import { adguardSync, devices, loadRules, overrides, people, serviceGroups, services, usageMinutes, type Db } from '@family-time/db';
-import { civilDate, clockLabel, dayBlocks, decideAll, durationOptions, headline, overrideWindow, zonedTime } from '@family-time/domain';
+import { civilDate, clockLabel, dayBlocks, decideAll, durationOptions, headline, overrideWindow, zonedTime, type DurationChoice } from '@family-time/domain';
 import type { ChildStatus, ControlTarget, DeviceStatus, OverrideRequest, ServiceStatus } from '@family-time/schemas';
 import { and, eq, gt, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import { audit } from '../audit.js';
@@ -35,6 +35,17 @@ async function checkTarget(db: Db, householdId: string, target: ControlTarget) {
   if (!rows.length) throw new ControlError('unknown_target', `That ${target.kind === 'service' ? 'app' : 'group of apps'} is no longer on your family's list. Reload to see the list now.`);
 }
 
+/**
+ * When a choice made now would end, or a ControlError saying why it means nothing now ("until
+ * bedtime" once bedtime has started, ADR 0029). The api answers that with a 400 and the sentence.
+ */
+export async function checkDuration(db: Db, childId: string, duration: DurationChoice, now: Date) {
+  const rules = await loadRules(db, childId, now);
+  const w = overrideWindow(duration, now, rules.schedules, childId, rules.timeZone);
+  if (!w.ok) throw new ControlError(w.code, w.message);
+  return w;
+}
+
 /** Allow, Block or Pause for a while. Returns when it ends. */
 export async function setOverride(
   db: Db,
@@ -46,8 +57,7 @@ export async function setOverride(
   let endsAt: Date | null = null;
   let overridesBedtime = false;
   if (request.duration !== 'until-resume') {
-    const rules = await loadRules(db, input.childId, now);
-    const w = overrideWindow(request.duration, now, rules.schedules, input.childId, rules.timeZone);
+    const w = await checkDuration(db, input.childId, request.duration, now);
     endsAt = w.end;
     overridesBedtime = request.type === 'allow' && w.overridesBedtime;
   }

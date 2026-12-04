@@ -9,7 +9,7 @@ import { and, eq, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { audit } from '../audit.js';
 import { can } from '../auth/capabilities.js';
-import { findChild, setOverride } from '../control/commands.js';
+import { checkDuration, ControlError, findChild, setOverride } from '../control/commands.js';
 import { approveRequest, EconomyError, targetName } from '../economy/commands.js';
 import { when } from '../economy/words.js';
 
@@ -69,14 +69,25 @@ export async function createProposal(
   const child = await findChild(db, input.householdId, input.childId);
   if (!child) throw new ProposalError('unknown_child', 'That child is not in this family.');
   const p = input.proposal;
+  // A length that means nothing now is refused before a card exists, with the same sentence the
+  // app gives ("until bedtime" once bedtime has started, ADR 0029). Approving checks it again.
+  const duration = async (d: string) => {
+    if (d === 'until-resume') return;
+    await checkDuration(db, child.id, d as z.infer<typeof DurationChoice>, now).catch((err: unknown) => {
+      if (err instanceof ControlError) throw new ProposalError(err.code, err.message);
+      throw err;
+    });
+  };
   if (p.kind === 'override') {
     OverridePayload.parse(p.payload);
     if (p.payload.request.duration === 'until-resume' && p.payload.request.type !== 'pause') throw new ProposalError('bad_duration', 'Only Pause can last until someone resumes it.');
     if (p.payload.request.target.kind !== 'everything') await targetName(db, input.householdId, p.payload.request.target).catch(() => {
       throw new ProposalError('unknown_target', "That app isn't on your family's list.");
     });
+    await duration(p.payload.request.duration);
   } else if (p.kind === 'pause') {
     PausePayload.parse(p.payload);
+    await duration(p.payload.duration);
   } else {
     ApprovalPayload.parse(p.payload);
     const r = (await db.select().from(requests).where(and(eq(requests.id, p.payload.requestId), eq(requests.childId, child.id), eq(requests.status, 'waiting'))))[0];

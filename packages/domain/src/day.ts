@@ -85,19 +85,26 @@ export interface DurationOption {
 
 const LABELS: Record<DurationChoice, string> = { '30m': 'For 30 minutes', '1h': 'For 1 hour', 'until-bedtime': 'Until bedtime', 'until-tomorrow': 'Until tomorrow' };
 
-/** The sheet's choices with their real end times, and, for an Allow, what each runs into. */
+/**
+ * The sheet's choices with their real end times, and, for an Allow, what each runs into. A choice
+ * that means nothing now is left out (ADR 0029): "Until bedtime" while bedtime is in force.
+ *
+ * The notes look ahead only: they warn about a wind-down or a bedtime still to come. Once wind-down
+ * has started, Control's headline already says "Wind-down now".
+ */
 export function durationOptions(kind: 'allow' | 'block' | 'pause', schedules: Schedule[], childId: string, now: Date, timeZone: string): DurationOption[] {
   const bed = nextBedtime(schedules, childId, now, timeZone);
   const windDown = blocksAround(schedules, childId, now, timeZone, 0, 1).find((b) => b.type === 'wind-down' && b.start.getTime() > now.getTime());
   const choices: DurationChoice[] = kind === 'pause' ? ['30m', '1h', 'until-bedtime'] : ['30m', '1h', 'until-bedtime', 'until-tomorrow'];
-  return choices.map((choice) => {
+  return choices.flatMap((choice) => {
     const w = overrideWindow(choice, now, schedules, childId, timeZone);
+    if (!w.ok) return [];
     let note: string | undefined;
     if (kind === 'allow') {
       if (choice === 'until-tomorrow') note = 'Runs through bedtime';
       else if (choice === 'until-bedtime' && windDown && windDown.start < w.end) note = 'Runs through wind-down';
       else if (windDown && windDown.start < w.end && (!bed || w.end <= bed)) note = 'Runs into wind-down';
     }
-    return { choice, label: LABELS[choice], until: `until ${clockLabel(w.end, now, timeZone)}`, end: w.end.toISOString(), overridesBedtime: kind === 'allow' && w.overridesBedtime, ...(note ? { note } : {}) };
+    return [{ choice, label: LABELS[choice], until: `until ${clockLabel(w.end, now, timeZone)}`, end: w.end.toISOString(), overridesBedtime: kind === 'allow' && w.overridesBedtime, ...(note ? { note } : {}) }];
   });
 }

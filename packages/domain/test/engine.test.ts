@@ -115,17 +115,17 @@ describe('parent overrides', () => {
 describe('durations', () => {
   const now = at('2026-10-26 18:32');
   it('end where the sheet says', () => {
-    expect(overrideWindow('30m', now, SCHEDULES, CHILD, TZ)).toEqual({ end: at('2026-10-26 19:02'), overridesBedtime: false });
-    expect(overrideWindow('1h', now, SCHEDULES, CHILD, TZ).end).toEqual(at('2026-10-26 19:32'));
-    expect(overrideWindow('until-bedtime', now, SCHEDULES, CHILD, TZ)).toEqual({ end: at('2026-10-26 20:30'), overridesBedtime: false });
-    expect(overrideWindow('until-tomorrow', now, SCHEDULES, CHILD, TZ)).toEqual({ end: at('2026-10-27 07:00'), overridesBedtime: true });
+    expect(overrideWindow('30m', now, SCHEDULES, CHILD, TZ)).toEqual({ ok: true, end: at('2026-10-26 19:02'), overridesBedtime: false });
+    expect(overrideWindow('1h', now, SCHEDULES, CHILD, TZ)).toMatchObject({ end: at('2026-10-26 19:32') });
+    expect(overrideWindow('until-bedtime', now, SCHEDULES, CHILD, TZ)).toEqual({ ok: true, end: at('2026-10-26 20:30'), overridesBedtime: false });
+    expect(overrideWindow('until-tomorrow', now, SCHEDULES, CHILD, TZ)).toEqual({ ok: true, end: at('2026-10-27 07:00'), overridesBedtime: true });
   });
 
   it('find bedtime on the night the clocks go back', () => {
     // Saturday 24 October: weekend bed at 21:00, and the clocks change overnight.
     const sat = at('2026-10-24 19:00');
-    expect(overrideWindow('until-bedtime', sat, SCHEDULES, CHILD, TZ).end).toEqual(at('2026-10-24 21:00'));
-    expect(overrideWindow('until-tomorrow', sat, SCHEDULES, CHILD, TZ).end.toISOString()).toBe('2026-10-25T07:00:00.000Z');
+    expect(overrideWindow('until-bedtime', sat, SCHEDULES, CHILD, TZ)).toMatchObject({ ok: true, end: at('2026-10-24 21:00') });
+    expect(overrideWindow('until-tomorrow', sat, SCHEDULES, CHILD, TZ)).toMatchObject({ ok: true, end: new Date('2026-10-25T07:00:00.000Z') });
   });
 });
 

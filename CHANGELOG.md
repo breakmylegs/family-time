@@ -4,6 +4,7 @@ Release notes the app shows on its System page (from Phase 8). One plain line pe
 
 ## 0.15.1
 
+- Once it's bedtime, Allow, Block and Pause no longer offer "Until bedtime", which would have ended straight away or lasted until the next night. Choose 30 minutes, 1 hour or Until tomorrow instead. "Until tomorrow" chosen after midnight now means this morning at 07:00, not the morning after.
 - Family time asks much less of the server it runs on. It needs about half the memory it did, and does far less while nobody is using it. The Besu ledger now makes a block only when there are points to record (or once an hour), instead of every five seconds, so it barely grows when the family is quiet. Nothing you see changes.
 - `./scripts/measure.sh` shows what Family time is using on your server: memory and processor for each part, how big the ledger and the database are, and how fast they grow.
 - If you keep the points history on the Besu ledger, the nightly check no longer says points are missing from the ledger when they were only added in the last few seconds. When it does find a difference, `./scripts/ft.sh ledger-check` now says what it asked the ledger and what came back.

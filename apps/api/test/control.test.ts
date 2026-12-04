@@ -85,6 +85,20 @@ describe('control', () => {
     expect(o!.endsAt?.toISOString()).toBe('2026-10-27T07:00:00.000Z');
   });
 
+  it('refuses Until bedtime once bedtime has started, with a sentence, and stops offering it (ADR 0029)', async () => {
+    // Monday 26 October 2026, 20:30 GMT: exactly bedtime on this school night.
+    h = await harness({ now: new Date('2026-10-26T20:30:00Z') });
+    const s = await seed(h.handle.db);
+    const headers = await signedIn(h.handle.db, s.owner);
+    const res = await h.app.inject({ method: 'POST', url: `/api/children/${s.child}/overrides`, headers, payload: { target: { kind: 'everything' }, type: 'pause', duration: 'until-bedtime' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'already_bedtime', detail: `It's already bedtime, until Tue 07:00, so "until bedtime" would end straight away. Choose 30 minutes, 1 hour or Until tomorrow instead.` });
+    expect(await h.handle.db.select().from(overrides)).toHaveLength(0);
+    const status = ChildStatus.parse((await h.app.inject({ url: `/api/children/${s.child}/status`, headers })).json());
+    expect(status.durations.pause.map((o) => o.choice)).toEqual(['30m', '1h']);
+    expect(status.durations.allow.map((o) => o.choice)).toEqual(['30m', '1h', 'until-tomorrow']);
+  });
+
   it('refuses an Allow that never ends', async () => {
     h = await harness({ now: FREE });
     const s = await seed(h.handle.db);

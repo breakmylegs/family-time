@@ -2,15 +2,41 @@
 // that span both clock changes in 2026.
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { decide, overrideWindow, DURATIONS, type Grant, type Override, type Rules } from '../src/index.js';
-import { CHILD, rules, SCHEDULES, SERVICES, TZ } from './fixtures.js';
+import { decide, durationOptions, overrideWindow, DURATIONS, type Grant, type Override, type Rules } from '../src/index.js';
+import { at, CHILD, rules, SCHEDULES, SERVICES, TZ } from './fixtures.js';
 
 const DASHES = new RegExp(`[${String.fromCodePoint(0x2013)}${String.fromCodePoint(0x2014)}]`);
+
+// One seed for every property, printed, so any failure can be replayed exactly:
+//   FC_SEED=-48107134 FC_PATH=401 corepack pnpm exec vitest run test/properties.test.ts
+// FC_PATH replays one counterexample of the override-duration property.
+const SEED = process.env.FC_SEED ? Number(process.env.FC_SEED) : Math.floor(Math.random() * 2 ** 31) * (Math.random() < 0.5 ? -1 : 1);
+console.log(`properties.test.ts: fast-check seed ${SEED}`);
 
 // Instants between 1 March and 30 November 2026 (both clock changes), to the minute.
 const START = Date.UTC(2026, 2, 1);
 const END = Date.UTC(2026, 10, 30);
-const instant = fc.integer({ min: START / 60_000, max: END / 60_000 }).map((m) => new Date(m * 60_000));
+const minute = fc.integer({ min: START / 60_000, max: END / 60_000 }).map((m) => new Date(m * 60_000));
+
+/**
+ * The instants where answers change (ADR 0029), so every run tries them rather than finding them by
+ * luck: every schedule boundary on every day, midnight and 07:00, and the moments around both clock
+ * changes. Built from the schedules' own wall-clock strings with the fixtures' independent `at()`.
+ */
+const BOUNDARIES: number[] = (() => {
+  const times = new Set(['00:00', '07:00', ...SCHEDULES.flatMap((s) => s.blocks.flatMap((b) => [b.start, b.end]))]);
+  const out: number[] = [];
+  for (let day = START; day <= END; day += 86_400_000) {
+    const date = new Date(day).toISOString().slice(0, 10);
+    for (const t of times) out.push(at(`${date} ${t}`).getTime());
+  }
+  // Spring: 00:00 GMT, then 01:00 GMT jumps to 02:00 BST. Autumn: 01:00 BST, 02:00 BST falls back
+  // to 01:00 GMT, and 02:00 GMT: so both 01:00s.
+  for (const iso of ['2026-03-29T00:00:00Z', '2026-03-29T01:00:00Z', '2026-10-25T00:00:00Z', '2026-10-25T01:00:00Z', '2026-10-25T02:00:00Z']) out.push(Date.parse(iso));
+  return out;
+})();
+const boundary = fc.tuple(fc.constantFrom(...BOUNDARIES), fc.constantFrom(-1, 0, 1)).map(([t, d]) => new Date(t + d));
+const instant = fc.oneof(minute, boundary);
 const serviceId = fc.constantFrom(...SERVICES.map((s) => s.id));
 const target = fc.oneof(
   fc.constant({ kind: 'everything' as const }),
@@ -65,7 +91,7 @@ const live = (o: Override, t: Date, service: string) => {
   return matches && o.start <= t && (o.end === null || t < o.end);
 };
 
-const RUNS = { numRuns: 1500 };
+const RUNS = { numRuns: 1500, seed: SEED };
 
 describe('precedence', () => {
   it('a live pause always wins', () => {
@@ -132,7 +158,7 @@ describe('expiry and until', () => {
         const after = decide(r, service, d.until);
         expect([after.state, after.layer, after.sourceId]).not.toEqual([d.state, d.layer, d.sourceId]);
       }),
-      { numRuns: 600 },
+      { numRuns: 600, seed: SEED },
     );
   });
 
@@ -148,12 +174,37 @@ describe('expiry and until', () => {
     );
   });
 
-  it('every override duration ends in the future, within a day and a half', () => {
+  // Bedtime in force, read from the engine's own decision for an app that bedtime blocks, not from
+  // the code under test.
+  const bedtime = (now: Date) => /Bedtime/.test(decide(rules(), 'roblox', now).reason);
+
+  it('every choice ends strictly in the future, within 36 hours, and until bedtime is refused exactly when bedtime is in force', () => {
     fc.assert(
       fc.property(instant, fc.constantFrom(...DURATIONS), (now, choice) => {
         const w = overrideWindow(choice, now, SCHEDULES, CHILD, TZ);
-        expect(w.end.getTime()).toBeGreaterThan(now.getTime());
-        expect(w.end.getTime() - now.getTime()).toBeLessThanOrEqual(36 * 3_600_000);
+        expect(w.ok).toBe(choice !== 'until-bedtime' || !bedtime(now));
+        if (w.ok) {
+          expect(w.end.getTime()).toBeGreaterThan(now.getTime());
+          expect(w.end.getTime() - now.getTime()).toBeLessThanOrEqual(36 * 3_600_000);
+        } else {
+          expect(w.message).toMatch(/\.$/);
+          expect(DASHES.test(w.message)).toBe(false);
+        }
+      }),
+      { ...RUNS, ...(process.env.FC_PATH ? { path: process.env.FC_PATH } : {}) },
+    );
+  });
+
+  it('every sheet offers only choices that end strictly in the future, and Until bedtime exactly when bedtime is not in force', () => {
+    fc.assert(
+      fc.property(instant, fc.constantFrom('allow' as const, 'block' as const, 'pause' as const), (now, kind) => {
+        const options = durationOptions(kind, SCHEDULES, CHILD, now, TZ);
+        expect(options.some((o) => o.choice === 'until-bedtime')).toBe(!bedtime(now));
+        expect(options.map((o) => o.choice)).toEqual(expect.arrayContaining(['30m', '1h']));
+        for (const o of options) {
+          expect(Date.parse(o.end)).toBeGreaterThan(now.getTime());
+          expect(Date.parse(o.end) - now.getTime()).toBeLessThanOrEqual(36 * 3_600_000);
+        }
       }),
       RUNS,
     );

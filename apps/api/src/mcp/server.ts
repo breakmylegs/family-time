@@ -10,7 +10,7 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { createProposal, ProposalError, proposalItems, waitingRequestIds, type NewProposal } from '../ai/proposals.js';
 import { audit } from '../audit.js';
-import { childStatus } from '../control/commands.js';
+import { checkDuration, childStatus, ControlError } from '../control/commands.js';
 import { todayHistory } from '../control/history.js';
 import { approvalsFor, weekSummary } from '../economy/commands.js';
 import { minutes, pence } from '../economy/words.js';
@@ -174,6 +174,13 @@ export function mcpFactory(deps: McpDeps) {
       };
       const proposeHints = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
       const Duration = z.enum(['30m', '1h', 'until-bedtime', 'until-tomorrow']);
+      /** Before asking anyone to confirm: a length that means nothing now is refused with its reason (ADR 0029). */
+      const durationMakesSense = async (childId: string, duration: z.infer<typeof Duration>) => {
+        await checkDuration(db, childId, duration, now()).catch((err: unknown) => {
+          if (err instanceof ControlError) throw new ProposalError(err.code, err.message);
+          throw err;
+        });
+      };
 
       server.registerTool(
         'propose_override',
@@ -186,6 +193,7 @@ export function mcpFactory(deps: McpDeps) {
         guard<{ child: string; app: string; action: 'allow' | 'block'; duration: z.infer<typeof Duration> }>('propose_override', async (args, ctx) => {
           const k = await childNamed(args.child);
           const target = await targetNamed(db, householdId, args.app);
+          await durationMakesSense(k.id, args.duration);
           const proposal: NewProposal = { kind: 'override', payload: { request: { target: { kind: target.kind, id: target.id }, type: args.action, duration: args.duration, countsAgainstAllowance: true } } };
           const words = `${args.action === 'allow' ? 'Allow' : 'Block'} ${target.name} for ${k.name} ${DURATION[args.duration]}`;
           return confirmThen('propose_override', args, ctx, `Send a card to Approvals: ${words}?`, () =>
@@ -199,6 +207,7 @@ export function mcpFactory(deps: McpDeps) {
         { title: 'Suggest a Pause', description: 'Suggests pausing everything for a child. It becomes a card on Approvals.', inputSchema: z.object({ child: z.string().min(1).max(60), duration: Duration }), annotations: proposeHints },
         guard<{ child: string; duration: z.infer<typeof Duration> }>('propose_pause', async (args, ctx) => {
           const k = await childNamed(args.child);
+          await durationMakesSense(k.id, args.duration);
           return confirmThen('propose_pause', args, ctx, `Send a card to Approvals: pause everything for ${k.name} ${DURATION[args.duration]}?`, () =>
             createProposal(db, { householdId, childId: k.id, source: 'mcp', clientId: bearer.clientRowId, proposal: { kind: 'pause', payload: { duration: args.duration } } }, now()),
           );

@@ -4,7 +4,7 @@
 // Allow, and nothing happens until a parent taps Approve.
 import { createHash, randomBytes } from 'node:crypto';
 import { answeringModel } from '@family-time/ai/testing';
-import { aiCalls, aiKeys, auditEvents, overrides, proposals, services, type Db } from '@family-time/db';
+import { aiCalls, aiKeys, auditEvents, overrides, proposals, schedules, services, type Db } from '@family-time/db';
 import { ApprovalItem, ChildStatus } from '@family-time/schemas';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { FastifyInstance } from 'fastify';
@@ -119,6 +119,22 @@ describe('with AI on', () => {
 
     const calls = await h.handle.db.select().from(aiCalls);
     expect(calls).toEqual([expect.objectContaining({ feature: 'control', outcome: 'ok', inputTokens: 100, outputTokens: 20, level: 2 })]);
+  });
+
+  it('makes no card for Until bedtime once bedtime has started, and says why (ADR 0029)', async () => {
+    // Monday 26 October 2026, 21:00 GMT: bedtime on a school night that starts at 20:30.
+    const pause = JSON.stringify({ action: 'pause', child: 'Child A', target: null, duration: 'until-bedtime', why: 'Pause until bed.' });
+    h = await harness({ now: new Date('2026-10-26T21:00:00Z'), aiModel: async () => answeringModel(pause) });
+    const s = await seed(h.handle.db);
+    await h.handle.db.insert(schedules).values({ householdId: s.hh, name: 'School night', weekdays: [1, 2, 3, 4, 5], blocks: [{ type: 'bed', start: '20:30', end: '07:00' }] });
+    await switchOn(h.app, s);
+    const res = (await h.app.inject({ method: 'POST', url: '/api/ai/control', headers: s.headers.dad, payload: { text: 'Pause Ollie until bedtime' } })).json();
+    expect(res).toEqual({
+      ok: true,
+      made: [],
+      note: `It's already bedtime, until Tue 07:00, so "until bedtime" would end straight away. Choose 30 minutes, 1 hour or Until tomorrow instead.`,
+    });
+    expect(await h.handle.db.select().from(proposals)).toEqual([]);
   });
 
   it("stops at the month's limit and says so", async () => {

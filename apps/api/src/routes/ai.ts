@@ -118,6 +118,8 @@ export async function aiRoutes(app: FastifyInstance, deps: AiRouteDeps): Promise
     const r = await runFeature(db, me.householdId, 'control', now, (model) => proposeControl(model, { text: body.text, children, targets, today }), deps.model);
     if (!r.ok) return { ok: false, message: r.message, fallback: FEATURES.control.fallback };
     const made = [];
+    // Why a draft became no card, in its own words ("It's already bedtime...", ADR 0029).
+    let refused: string | undefined;
     for (const d of r.value.drafts) {
       const kind = d.request.type === 'pause' ? ('pause' as const) : ('override' as const);
       const proposal =
@@ -126,10 +128,13 @@ export async function aiRoutes(app: FastifyInstance, deps: AiRouteDeps): Promise
         made.push(await createProposal(db, { householdId: me.householdId, childId: d.childId, source: 'ai', proposal, asked: body.text, summary: d.summary }, t));
       } catch (err) {
         if (!(err instanceof ProposalError)) throw err;
+        refused ??= err.message;
       }
     }
     if (made.length) deps.changes.emit(me.householdId);
-    const note = made.length ? `${made.length === 1 ? 'A card is' : `${made.length} cards are`} waiting on Approvals. Nothing changes until someone approves.` : r.value.note || "That didn't turn into a change to approve. Try naming the child and the app.";
+    const note = made.length
+      ? `${made.length === 1 ? 'A card is' : `${made.length} cards are`} waiting on Approvals. Nothing changes until someone approves.`
+      : refused ?? (r.value.note || "That didn't turn into a change to approve. Try naming the child and the app.");
     return { ok: true, made, note };
   });
 
