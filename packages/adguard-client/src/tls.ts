@@ -28,7 +28,10 @@ export function fetchTrusting(ca: string): typeof fetch {
             const body = Buffer.concat(chunks);
             // A Response cannot carry a body with these statuses.
             const empty = status === 204 || status === 304 || body.length === 0;
-            resolve(new Response(empty ? null : body, { status, headers: { 'content-type': String(res.headers['content-type'] ?? '') } }));
+            // Location too: a first-run AdGuard redirects every call to its install page (ADR 0031).
+            const headers: Record<string, string> = { 'content-type': String(res.headers['content-type'] ?? '') };
+            if (res.headers.location) headers.location = res.headers.location;
+            resolve(new Response(empty ? null : body, { status, headers }));
           });
         },
       );

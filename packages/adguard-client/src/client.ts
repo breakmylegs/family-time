@@ -86,6 +86,19 @@ export class AdGuardError extends Error {
   }
 }
 
+/**
+ * AdGuard has not been through its first-time setup (ADR 0031). Until then v0.107.79 answers every
+ * call but the install ones with `302 Found` and `Location: install.html`, which, being relative,
+ * points at /control/install.html and redirects to itself forever. Seen with redirects not
+ * followed. It is an answer: AdGuard is there, just not set up.
+ */
+export class AdGuardNotSetUpError extends AdGuardError {
+  constructor(call: string) {
+    super(302, call, 'not set up yet: every call is redirected to its install page');
+    this.name = 'AdGuardNotSetUpError';
+  }
+}
+
 export interface AdGuardOptions {
   /** The household's AdGuard, `http://192.168.1.2:3000`, or the bundled one, `http://adguard:3000` (ADR 0022). */
   baseUrl: string;
@@ -107,19 +120,30 @@ export class AdGuard {
   private async call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, query?: Record<string, string>): Promise<T> {
     const url = new URL(`/control${path}`, this.options.baseUrl);
     for (const [k, v] of Object.entries(query ?? {})) url.searchParams.set(k, v);
+    const call = `${method} ${path}`;
     const res = await this.doFetch(url, {
       method,
       headers: { authorization: this.auth, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      // Never followed (ADR 0031): AdGuard's API does not redirect, except to its install page
+      // before setup, and that redirect loops forever.
+      redirect: 'manual',
       signal: AbortSignal.timeout(this.options.timeoutMs ?? 10_000),
     });
     const text = await res.text();
-    if (!res.ok) throw new AdGuardError(res.status, `${method} ${path}`, text);
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location') ?? '';
+      if (/(^|\/)install\.html$/.test(new URL(location || '.', url).pathname)) throw new AdGuardNotSetUpError(call);
+      throw new AdGuardError(res.status, call, location ? `redirected to ${location}` : text);
+    }
+    if (!res.ok) throw new AdGuardError(res.status, call, text);
     if (!text) return undefined as T;
     try {
       return JSON.parse(text) as T;
     } catch {
-      // Some write calls answer "OK" as plain text.
+      // Some write calls answer "OK" as plain text. A read must answer JSON: anything else, a web
+      // page say, is not what was asked for, and is never passed off as the answer.
+      if (method === 'GET') throw new AdGuardError(res.status, call, `not JSON: ${text}`);
       return text as T;
     }
   }
@@ -215,7 +239,7 @@ export class AdGuard {
 
   /** Before first-time setup, AdGuard answers this without credentials and refuses everything else. */
   installAddresses() {
-    return this.call<{ web_port: number; dns_port: number }>('GET', '/install/get_addresses');
+    return this.call<{ web_port: number; dns_port: number; version?: string }>('GET', '/install/get_addresses');
   }
 
   configure(config: { web: { ip: string; port: number }; dns: { ip: string; port: number }; username: string; password: string }) {

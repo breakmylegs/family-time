@@ -4,6 +4,7 @@ Release notes the app shows on its System page (from Phase 8). One plain line pe
 
 ## 0.15.1
 
+- A first update now works from a fresh start: over an empty database, and with a bundled AdGuard that hasn't been set up yet. Family time starts, and says plainly that AdGuard is waiting for `./scripts/ft.sh adguard-setup --yes`, rather than reporting it as stopped.
 - Updating no longer stops at the database step with "Permission denied". Before it changes anything, an update now also tries starting the new version exactly the way your server runs it, and stops safely if it can't.
 - Once it's bedtime, Allow, Block and Pause no longer offer "Until bedtime", which would have ended straight away or lasted until the next night. Choose 30 minutes, 1 hour or Until tomorrow instead. "Until tomorrow" chosen after midnight now means this morning at 07:00, not the morning after.
 - Family time asks much less of the server it runs on. It needs about half the memory it did, and does far less while nobody is using it. The Besu ledger now makes a block only when there are points to record (or once an hour), instead of every five seconds, so it barely grows when the family is quiet. Nothing you see changes.

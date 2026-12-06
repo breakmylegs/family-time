@@ -32,6 +32,16 @@ services:
       - /opt/adguardhome/conf
     networks: [test]
 
+  # A second fresh AdGuard that nothing ever sets up (ADR 0031), so the worker's tests always find
+  # one in its install mode, as a freshly created bundled AdGuard is on a first deploy. The contract
+  # tests set up the one above, so it cannot serve. No route out and no published port.
+  adguard-fresh:
+    image: adguard/adguardhome:v0.107.79
+    tmpfs:
+      - /opt/adguardhome/work
+      - /opt/adguardhome/conf
+    networks: [test]
+
   # A throwaway single-validator Besu, the same start script and JVM settings as the live one, with
   # one-second blocks so the ledger's real-chain tests are quick, and the live chain's empty-block
   # period (ADR 0028), so the tests run against blocks made only for transactions, as live. Block 1
@@ -63,11 +73,14 @@ services:
       ADGUARD_USER: familytime
       ADGUARD_PASSWORD: contract-test-password
       ADGUARD_CONTRACT_TARGET: throwaway
+      ADGUARD_FRESH_URL: http://adguard-fresh:3000
       BESU_RPC_URL: http://besu:8545
     depends_on:
       postgres:
         condition: service_healthy
       adguard:
+        condition: service_started
+      adguard-fresh:
         condition: service_started
       besu:
         condition: service_started

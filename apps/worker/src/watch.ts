@@ -2,7 +2,7 @@
 // protection is switched off, for three minutes in a row, owners and parents hear once, and once
 // more when it is working again. And the family review: an hour before the week resets, a nudge
 // that the agenda is ready, once a week, while the pilot's economy is on.
-import type { AdGuard } from '@family-time/adguard-client';
+import { AdGuardNotSetUpError, type AdGuard } from '@family-time/adguard-client';
 import { households, settings, type Db } from '@family-time/db';
 import { features, parseWeekReset, weekStarting } from '@family-time/domain';
 import { and, eq } from 'drizzle-orm';
@@ -17,7 +17,9 @@ export async function adguardProblem(adguard: AdGuard): Promise<string | null> {
     if (!s.running) return 'The blocking service has stopped.';
     if (!s.protection_enabled) return 'The blocking service has been switched off.';
     return null;
-  } catch {
+  } catch (err) {
+    // Answering, but its first-time setup has not been run (ADR 0031).
+    if (err instanceof AdGuardNotSetUpError) return "The blocking service isn't set up yet. Run ./scripts/ft.sh adguard-setup --yes on the server.";
     return "The blocking service isn't answering.";
   }
 }

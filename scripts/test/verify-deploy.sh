@@ -324,12 +324,46 @@ case_4() {
 }
 
 case_5() {
-  new_case "a dump that is too small stops before migrating, and is deleted"
+  new_case "a dump that cannot be read back stops before migrating, and is deleted"
   set_deployed "aaaaaaaaaaaa"
   run_update SHIM_PG_RUNNING=1 SHIM_FAIL=dump
   expect_rc 16
+  expect_out "could not be read back with pg_restore --list"
   expect_no_call "run --rm migrate"
   ! ls "$H"/backups/pre-deploy/*.dump > /dev/null 2>&1 || fail_check "the bad dump was kept"
+  end_case
+}
+
+case_36() {
+  new_case "a first deploy over an empty running database snapshots its tiny dump and goes on (ADR 0031)"
+  # As on the server: a database left running with no tables, whose pg_dump 18 dump is 904 bytes.
+  run_update SHIM_PG_RUNNING=1 SHIM_PG_TABLES=0 SHIM_DUMP_BYTES=904
+  expect_rc 0
+  expect_call "exec -T postgres pg_restore --list"
+  expect_out "dumped 904 bytes to backups/pre-deploy/.*: 0 tables, read back"
+  ls "$H"/backups/pre-deploy/*.dump > /dev/null 2>&1 || fail_check "the snapshot of the empty database was not kept"
+  expect_call "run --rm migrate"
+  expect_state current "$(head12 "$H")"
+  end_case
+}
+
+case_37() {
+  new_case "a dump that reads back but is missing tables stops before migrating, and is deleted (ADR 0031)"
+  run_update SHIM_PG_RUNNING=1 SHIM_PG_TABLES=40 SHIM_DUMP_TABLES=39
+  expect_rc 16
+  expect_out "the dump lists 39 tables, but the database has 40"
+  expect_no_call "run --rm migrate"
+  ! ls "$H"/backups/pre-deploy/*.dump > /dev/null 2>&1 || fail_check "the incomplete dump was kept"
+  end_case
+}
+
+case_38() {
+  new_case "the server's state now: a migrated schema with no rows snapshots and deploys (ADR 0031)"
+  set_deployed "aaaaaaaaaaaa"
+  run_update SHIM_PG_RUNNING=1 SHIM_PG_TABLES=40 SHIM_DUMP_BYTES=60000
+  expect_rc 0
+  expect_out "dumped 60000 bytes to backups/pre-deploy/.*: 40 tables, read back"
+  expect_call "run --rm migrate"
   end_case
 }
 
@@ -536,7 +570,7 @@ case_34() {
   end_case
 }
 
-ALL_CASES=$(seq 1 35)
+ALL_CASES=$(seq 1 38)
 # FT_CASES="6 7 8" runs only those cases. On the Windows laptop a full run can exhaust the process
 # table, so run it there in batches; on Linux run all of them.
 SELECTED=${FT_CASES:-$ALL_CASES}

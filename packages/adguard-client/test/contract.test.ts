@@ -2,7 +2,7 @@
 // deploy's test project they run against the real v0.107.79 container (ADGUARD_URL set). If the
 // two ever disagree, the server run fails and the fake gets fixed.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AdGuard, BEGIN, desiredClient, END, matches, newClient, withOurRules } from '../src/index.js';
+import { AdGuard, AdGuardError, AdGuardNotSetUpError, BEGIN, desiredClient, END, matches, newClient, withOurRules } from '../src/index.js';
 import { FakeAdGuard } from '../src/fake.js';
 
 const REAL = process.env.ADGUARD_URL;
@@ -17,6 +17,7 @@ const PASS = process.env.ADGUARD_PASSWORD ?? 'contract-test-password';
 let fake: FakeAdGuard | undefined;
 let ag: AdGuard;
 let baseUrl: string;
+let statusBeforeSetup: unknown;
 
 beforeAll(async () => {
   if (REAL) baseUrl = REAL;
@@ -34,7 +35,13 @@ beforeAll(async () => {
       await new Promise((r) => setTimeout(r, 1_000));
     }
   }
-  // A fresh AdGuard starts in its install wizard: configure it the way ft.sh adguard-setup does.
+  // A fresh AdGuard starts in its install wizard. Before setting it up: what does a call make of it?
+  // (ADR 0031: the real one redirects to a relative install.html that loops.)
+  statusBeforeSetup = await setup.status().then(
+    (s) => s,
+    (err: unknown) => err,
+  );
+  // Configure it the way ft.sh adguard-setup does.
   try {
     await setup.installAddresses();
     await setup.configure({ web: { ip: '0.0.0.0', port: 3000 }, dns: { ip: '0.0.0.0', port: 53 }, username: USER, password: PASS });
@@ -51,6 +58,11 @@ afterAll(async () => {
 const name = `ft-contract${Date.now().toString(36).slice(-6)}`;
 
 describe(`AdGuard contract (${REAL ? 'real container' : 'fake'})`, () => {
+  it('before its first-time setup, answers every call with its install page, which the client names (ADR 0031)', () => {
+    expect(statusBeforeSetup).toBeInstanceOf(AdGuardNotSetUpError);
+    expect(statusBeforeSetup).toBeInstanceOf(AdGuardError);
+  });
+
   it('answers status once configured, and refuses wrong credentials', async () => {
     expect((await ag.status()).running).toBe(true);
     const wrong = new AdGuard({ baseUrl, username: USER, password: 'wrong' });

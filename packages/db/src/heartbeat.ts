@@ -12,17 +12,30 @@ export async function recordHeartbeat(db: Db, commit: string, at: Date): Promise
     .onConflictDoUpdate({ target: workerHeartbeat.id, set: { beatAt: at, commit } });
 }
 
-/** The worker reached the Besu node just now. Only ever after a beat, so the row is there. */
+/**
+ * The row for a seen-at time that may land before the first heartbeat (ADR 0031): on a fresh
+ * database the worker's first reconcile and first beat start together, in either order. Made with
+ * a beat from 1970, so readiness still says the heartbeat is stale until a real one is written.
+ */
+const NO_BEAT_YET = { id: 1, beatAt: new Date(0), commit: '' };
+
+/** The worker reached the Besu node just now. */
 export async function recordChainSeen(db: Db, at: Date): Promise<void> {
-  await db.update(workerHeartbeat).set({ chainSeenAt: at }).where(eq(workerHeartbeat.id, 1));
+  await db
+    .insert(workerHeartbeat)
+    .values({ ...NO_BEAT_YET, chainSeenAt: at })
+    .onConflictDoUpdate({ target: workerHeartbeat.id, set: { chainSeenAt: at } });
 }
 
 /** Two minutes: a few of the signer's five-second passes, with room for a node restart. */
 export const CHAIN_STALE_AFTER_MS = 120_000;
 
-/** The worker had an answer from AdGuard just now, any answer. Only ever after a beat. */
+/** The worker had an answer from AdGuard just now, any answer, "not set up yet" included. */
 export async function recordAdguardSeen(db: Db, at: Date): Promise<void> {
-  await db.update(workerHeartbeat).set({ adguardSeenAt: at }).where(eq(workerHeartbeat.id, 1));
+  await db
+    .insert(workerHeartbeat)
+    .values({ ...NO_BEAT_YET, adguardSeenAt: at })
+    .onConflictDoUpdate({ target: workerHeartbeat.id, set: { adguardSeenAt: at } });
 }
 
 /** Three minutes: the worker asks AdGuard every minute, with room for one slow run. */

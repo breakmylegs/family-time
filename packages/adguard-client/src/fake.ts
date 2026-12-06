@@ -70,15 +70,24 @@ export class FakeAdGuard {
     };
 
     if (!this.configured) {
-      if (path === '/install/get_addresses' && req.method === 'GET') return send(200, { web_port: 3000, dns_port: 53, interfaces: {} });
+      if (path === '/install/get_addresses' && req.method === 'GET') return send(200, { interfaces: {}, version: this.version, web_port: 3000, dns_port: 53 });
       if (path === '/install/configure' && req.method === 'POST') {
         this.username = body.username;
         this.password = body.password;
         this.configured = true;
         return send(200);
       }
-      // Real AdGuard redirects every other call to the wizard until it is configured.
-      return send(302);
+      // As the real v0.107.79 answers before setup (ADR 0031, seen with curl): its install page and
+      // assets are served; everything else is `302 Found` to the relative "install.html", which Go
+      // resolves against the request's folder. So /control/status points at /control/install.html,
+      // which redirects to itself forever.
+      if (url.pathname.startsWith('/install.') || url.pathname.startsWith('/assets/')) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end('<!doctype html><title>Setup AdGuard Home</title>');
+      }
+      const location = `${url.pathname.slice(0, url.pathname.lastIndexOf('/') + 1)}install.html`;
+      res.writeHead(302, { 'content-type': 'text/html; charset=utf-8', location });
+      return res.end(`<a href="${location}">Found</a>.\n\n`);
     }
 
     const expected = `Basic ${Buffer.from(`${this.username}:${this.password}`).toString('base64')}`;

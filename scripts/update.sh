@@ -238,14 +238,23 @@ deploy() {
   log "7/11 snapshot"
   if [ -n "$(IMAGE_TAG=${previous:-none} compose ps --status running -q postgres 2>/dev/null)" ]; then
     mkdir -p backups/pre-deploy
-    local dump size
+    local dump size live listed
     dump="backups/pre-deploy/$(date -u +%Y%m%dT%H%M%SZ)-before-$tag.dump"
     IMAGE_TAG=${previous:-none} compose exec -T postgres pg_dump -U family_time -d family_time --format=custom > "$dump" \
       || { rm -f "$dump"; fail "$EXIT_SNAPSHOT" "pg_dump failed"; }
     size=$(wc -c < "$dump")
-    # An empty custom-format dump is still about 1 KB of headers, so anything smaller is broken.
-    [ "$size" -ge 1024 ] || { rm -f "$dump"; fail "$EXIT_SNAPSHOT" "the dump is only $size bytes"; }
-    log "dumped $size bytes to $dump"
+    # Judged by what it holds, not its size (ADR 0031): an empty database's dump is under 1 KB
+    # (904 bytes from pg_dump 18) and is still a good snapshot. It must read back, and list every
+    # table the live database has.
+    IMAGE_TAG=${previous:-none} compose exec -T postgres pg_restore --list < "$dump" > "$dump.list" 2>>"$FT_LOG" \
+      || { rm -f "$dump" "$dump.list"; fail "$EXIT_SNAPSHOT" "the dump ($size bytes) could not be read back with pg_restore --list"; }
+    listed=$(awk '$4 == "TABLE" && $5 != "DATA"' "$dump.list" | wc -l | tr -d ' ')
+    rm -f "$dump.list"
+    live=$(IMAGE_TAG=${previous:-none} compose exec -T postgres psql -U family_time -d family_time -At \
+      -c "select count(*) from pg_tables where schemaname not in ('pg_catalog', 'information_schema')" 2>>"$FT_LOG" | tr -d '[:space:]' || true)
+    [[ "$live" =~ ^[0-9]+$ ]] || { rm -f "$dump"; fail "$EXIT_SNAPSHOT" "could not count the live database's tables to check the dump"; }
+    [ "$listed" -ge "$live" ] || { rm -f "$dump"; fail "$EXIT_SNAPSHOT" "the dump lists $listed tables, but the database has $live"; }
+    log "dumped $size bytes to $dump: $listed tables, read back"
     # Keep the newest ten.
     ls -1t backups/pre-deploy/*.dump 2>/dev/null | tail -n +11 | xargs -r rm -f
   else

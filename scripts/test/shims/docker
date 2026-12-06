@@ -34,9 +34,21 @@ case "$args" in
   *"compose.test.yml up "*) fails pgtests && exit 1; exit 0 ;;
   *"compose.test.yml down "*) exit 0 ;;
   *" ps --status running -q postgres "*) [ "${SHIM_PG_RUNNING:-0}" = 1 ] && echo 3f2a1b; exit 0 ;;
-  *" exec -T postgres pg_dump "*)
-    if fails dump; then printf 'short'; else head -c 4096 /dev/zero | tr '\0' 'x'; fi
+  # The pre-deploy snapshot (ADR 0031): $SHIM_DUMP_BYTES is the dump's size (904 is pg_dump 18's for
+  # an empty database), $SHIM_PG_TABLES how many tables the live database has, $SHIM_DUMP_TABLES how
+  # many the dump lists (the same, unless set). `dump` in $SHIM_FAIL: the dump cannot be read back.
+  *" exec -T postgres pg_dump "*) head -c "${SHIM_DUMP_BYTES:-4096}" /dev/zero | tr '\0' 'x'; exit 0 ;;
+  *" exec -T postgres pg_restore --list "*)
+    cat > /dev/null
+    fails dump && { echo "pg_restore: error: input file does not appear to be a valid archive" >&2; exit 1; }
+    echo ";"
+    echo "; Archive created at 2026-12-06 12:00:00 UTC"
+    for i in $(seq 1 "${SHIM_DUMP_TABLES:-${SHIM_PG_TABLES:-2}}"); do
+      echo "$((200 + i)); 1259 $((16400 + i)) TABLE public table_$i family_time"
+      echo "$((300 + i)); 0 $((16400 + i)) TABLE DATA public table_$i family_time"
+    done
     exit 0 ;;
+  *" exec -T postgres psql "*"pg_tables"*) echo "${SHIM_PG_TABLES:-2}"; exit 0 ;;
   *" run --rm migrate "*) fails migrate && exit 1; exit 0 ;;
   *" up -d api worker "*) printf '%s' "${IMAGE_TAG:-}" > "$SHIM_LOG.running"; exit 0 ;;
   # The bundled AdGuard and the optional services, by name. A bare `up -d` has no rule: it would
