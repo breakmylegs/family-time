@@ -13,7 +13,8 @@
 #   2  lock        one deploy at a time
 #   3  pull        fast-forward to origin/<branch>; if this script changed, re-run the new one
 #   4  build       the test image and the runtime image, tagged with the commit
-#   5  gate        the whole gate inside the test image, with no network
+#   5  gate        the whole gate inside the test image, with no network, then the new image's
+#                  entrypoint under compose.yml's own settings, with dummy secrets (ADR 0030)
 #   6  pg tests    the real-Postgres tests in a throwaway Compose project
 #   7  snapshot    pg_dump of the live database, checked for size
 #   8  migrate     additive migrations only, so the running version keeps working
@@ -219,6 +220,12 @@ deploy() {
   log "5/11 gate in the test image"
   run_logged docker run --rm --network none "family-time:test-$tag" \
     || fail "$EXIT_GATE" "the gate failed. Nothing live changed"
+  # The tests run without compose.yml's capabilities, read-only root and tmpfs; the stack does not
+  # (ADR 0030). So the new image's own entrypoint is tried under exactly those settings, with dummy
+  # secrets, before anything live changes.
+  log "5/11 start-up check: the new image's entrypoint under compose.yml's own settings"
+  startup_check "$tag" \
+    || fail "$EXIT_GATE" "the new image cannot start under compose.yml's settings (see the start-up check in the log). Nothing live changed"
 
   # 6 real-Postgres tests in a throwaway project
   log "6/11 real-Postgres tests"

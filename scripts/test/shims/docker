@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fake docker for scripts/test/verify-deploy.sh. Records every call in $SHIM_LOG and behaves as
 # the scenario asks through $SHIM_FAIL, a comma-separated list of steps that should fail:
-#   build-test build gate pgtests dump migrate up-new up-rollback version nonet
+#   build-test build gate startup pgtests dump migrate up-new up-rollback version nonet
+# The start-up check's override file and script are kept in $SHIM_LOG.override and $SHIM_LOG.check.
 # $SHIM_PG_RUNNING=1 makes the live database look like it is running.
 # $SHIM_PREV_TAG is the tag running before the deploy: `up` with it is the rollback. The tag last
 # started is kept in $SHIM_LOG.running, so the health answer matches what is running.
@@ -20,6 +21,16 @@ case "$args" in
   *" build --target test "*) slow build-test; fails build-test && exit 1; exit 0 ;;
   *" build "*) slow build; fails build && exit 1; exit 0 ;;
   *" run --rm --network none "*) fails gate && exit 1; exit 0 ;;
+  # The start-up check (ADR 0030): compose.yml plus an override that swaps the secrets' files.
+  *" run --rm --no-deps -T --entrypoint sh worker -c "*)
+    prev=""
+    for a in "$@"; do
+      [ "$prev" = -f ] && [[ "$a" == *override.yml ]] && cp "$a" "$SHIM_LOG.override"
+      prev=$a
+    done
+    printf '%s' "${*: -1}" > "$SHIM_LOG.check"
+    fails startup && exit 1
+    exit 0 ;;
   *"compose.test.yml up "*) fails pgtests && exit 1; exit 0 ;;
   *"compose.test.yml down "*) exit 0 ;;
   *" ps --status running -q postgres "*) [ "${SHIM_PG_RUNNING:-0}" = 1 ] && echo 3f2a1b; exit 0 ;;

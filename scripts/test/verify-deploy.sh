@@ -134,6 +134,18 @@ case_1() {
   expect_call "build --target test -t family-time:test-$tag"
   expect_call "build-arg GIT_COMMIT=$tag"
   expect_call "run --rm --network none family-time:test-$tag"
+  # ADR 0030: the new image's entrypoint under compose.yml's own settings, with dummy secrets only.
+  expect_call "compose -f deploy/compose.yml -f .*override.yml run --rm --no-deps -T --entrypoint sh worker -c"
+  grep -q "/usr/local/bin/docker-entrypoint.sh" "$C/calls.log.check" 2>/dev/null || fail_check "the start-up check does not run the image's entrypoint"
+  for s in postgres_password adguard_password vapid_private.pem ledger_signer_key; do
+    grep -q "^  $s:" "$C/calls.log.override" 2>/dev/null || fail_check "the start-up check's override does not swap $s"
+  done
+  ! grep -q "/secrets/" "$C/calls.log.override" 2>/dev/null || fail_check "the start-up check's override points at a real secret"
+  local check_at pg_at
+  check_at=$(grep -n 'entrypoint sh worker' "$C/calls.log" | head -n 1 | cut -d: -f1)
+  pg_at=$(grep -n 'compose.test.yml up' "$C/calls.log" | head -n 1 | cut -d: -f1)
+  [ -n "$check_at" ] && [ -n "$pg_at" ] && [ "$check_at" -lt "$pg_at" ] \
+    || fail_check "the start-up check did not come before the real-Postgres tests"
   expect_call "compose.test.yml up .*IMAGE_TAG=$tag"
   expect_call "compose.test.yml down"
   expect_call "run --rm migrate .*IMAGE_TAG=$tag"
@@ -282,6 +294,19 @@ case_3() {
   new_case "gate failure stops before anything live changes"
   run_update SHIM_FAIL=gate
   expect_rc 14
+  expect_no_call "run --rm migrate"
+  expect_no_call "up -d api worker"
+  [ ! -e "$H/deploy/.state/current" ] || fail_check "state was written"
+  expect_no_lock
+  end_case
+}
+
+case_35() {
+  new_case "an image that cannot start under compose.yml's settings stops the deploy before anything live changes (ADR 0030)"
+  run_update SHIM_FAIL=startup
+  expect_rc 14
+  expect_out "cannot start under compose.yml's settings"
+  expect_no_call "compose.test.yml up"
   expect_no_call "run --rm migrate"
   expect_no_call "up -d api worker"
   [ ! -e "$H/deploy/.state/current" ] || fail_check "state was written"
@@ -511,7 +536,7 @@ case_34() {
   end_case
 }
 
-ALL_CASES=$(seq 1 34)
+ALL_CASES=$(seq 1 35)
 # FT_CASES="6 7 8" runs only those cases. On the Windows laptop a full run can exhaust the process
 # table, so run it there in batches; on Linux run all of them.
 SELECTED=${FT_CASES:-$ALL_CASES}

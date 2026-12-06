@@ -7,7 +7,7 @@ readonly EXIT_PREFLIGHT=10      # not ready to deploy (wrong branch, dirty tree,
 readonly EXIT_LOCKED=11         # another deploy is running
 readonly EXIT_PULL=12           # could not fast-forward to origin
 readonly EXIT_BUILD=13          # an image failed to build
-readonly EXIT_GATE=14           # the gate failed inside the test image. Nothing live changed
+readonly EXIT_GATE=14           # the gate failed: the tests, or the image's start-up check. Nothing live changed
 readonly EXIT_PGTESTS=15        # the real-Postgres tests failed. Nothing live changed
 readonly EXIT_SNAPSHOT=16       # the pre-deploy database dump failed or was too small
 readonly EXIT_MIGRATE=17        # a migration failed. The running version is untouched
@@ -24,7 +24,7 @@ exit_meaning() {
     11) echo "another deploy is running, nothing changed" ;;
     12) echo "pull failed, nothing changed" ;;
     13) echo "build failed, nothing changed" ;;
-    14) echo "gate failed in the test image, nothing changed" ;;
+    14) echo "gate failed (the tests, or the image's start-up check), nothing changed" ;;
     15) echo "real-Postgres tests failed, nothing changed" ;;
     16) echo "pre-deploy database dump failed, nothing changed" ;;
     17) echo "migration failed, the running version is untouched" ;;
@@ -200,6 +200,44 @@ compose() {
 
 compose_test() {
   docker compose -f deploy/compose.test.yml "$@"
+}
+
+# What startup_check runs inside the container, as root, with compose.yml's own settings: the
+# image's real entrypoint, then checks that node reads every secret and nobody can write there.
+STARTUP_CHECK_SCRIPT=$(cat <<'CHECK'
+set -eu
+want=$(ls /run/secrets | wc -l)
+[ "$want" -gt 0 ] || { echo "start-up check: no secrets were mounted" >&2; exit 1; }
+WANT=$want /usr/local/bin/docker-entrypoint.sh sh -c '
+  set -eu
+  [ "$(id -un)" = node ] || { echo "start-up check: the app runs as $(id -un), not node" >&2; exit 1; }
+  n=0
+  for f in /run/app-secrets/*; do cat "$f" > /dev/null; n=$((n + 1)); done
+  [ "$n" = "$WANT" ] || { echo "start-up check: node reads $n of $WANT secrets" >&2; exit 1; }
+  if touch /run/app-secrets/.probe 2>/dev/null; then echo "start-up check: node can write to /run/app-secrets" >&2; exit 1; fi
+  echo "start-up check: node reads all $n secrets and cannot write to /run/app-secrets"
+'
+if touch /run/app-secrets/.probe 2>/dev/null; then echo "start-up check: root can still write to /run/app-secrets" >&2; exit 1; fi
+echo "start-up check: root cannot write to /run/app-secrets either"
+CHECK
+)
+
+# startup_check TAG (ADR 0030): runs TAG's entrypoint the way the stack will, before anything live
+# changes. Through `compose run` on the worker (the service with the most secrets), so its
+# capabilities, read-only root, tmpfs and no-new-privileges come from compose.yml itself, never a
+# copy that could drift. Only the secrets' files are swapped, for dummies, by a one-file override.
+# No dependencies start; the container is removed afterwards.
+startup_check() {
+  local tag=$1 dir rc=0 s
+  dir=$(mktemp -d)
+  printf 'secrets:\n' > "$dir/override.yml"
+  for s in postgres_password adguard_password adguard_ca.pem vapid_private.pem vapid_public.txt ledger_signer_key besu_node_key master_key oidc_client_secret; do
+    (umask 077 && printf 'dummy %s\n' "$s" > "$dir/$s")
+    printf '  %s:\n    file: %s\n' "$s" "$dir/$s" >> "$dir/override.yml"
+  done
+  IMAGE_TAG=$tag run_logged compose -f "$dir/override.yml" run --rm --no-deps -T --entrypoint sh worker -c "$STARTUP_CHECK_SCRIPT" || rc=$?
+  rm -rf "$dir"
+  return "$rc"
 }
 
 state_read() {
