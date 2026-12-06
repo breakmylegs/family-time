@@ -251,6 +251,44 @@ describe('MCP', () => {
     expect(audited).toEqual(expect.arrayContaining(['mcp.client.allowed', 'mcp.consent.given', 'mcp.tool', 'proposal.made', 'proposal.approved', 'control.allow']));
   });
 
+  describe('Until bedtime once bedtime has started (ADR 0029)', () => {
+    // Monday 26 October 2026, 21:00 GMT: bedtime on a school night that starts at 20:30.
+    const BEDTIME = new Date('2026-10-26T21:00:00Z');
+    const SENTENCE = `It's already bedtime, until Tue 07:00, so "until bedtime" would end straight away. Choose 30 minutes, 1 hour or Until tomorrow instead.`;
+    const bedtimeSchedule = (db: Db, hh: string) =>
+      db.insert(schedules).values({ householdId: hh, name: 'School night', weekdays: [1, 2, 3, 4, 5], blocks: [{ type: 'bed', start: '20:30', end: '07:00' }] });
+
+    it('refuses a proposed pause before asking anyone to confirm, and makes no card', async () => {
+      h = await harness({ now: BEDTIME, fetchClientMetadata: metadata });
+      const s = await seed(h.handle.db);
+      await bedtimeSchedule(h.handle.db, s.hh);
+      await switchOn(h.app, s);
+      const { tokens } = await signIn(h.app, s.headers.mum);
+      const { client, asked } = await connect(h.app, tokens.access_token);
+      const r = await client.callTool({ name: 'propose_pause', arguments: { child: 'Ollie', duration: 'until-bedtime' } });
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toBe(SENTENCE);
+      expect(asked).toEqual([]);
+      expect(await h.handle.db.select().from(proposals)).toEqual([]);
+      await client.close();
+    });
+
+    it('refuses a card made before bedtime when it is approved after, with the same sentence', async () => {
+      h = await harness({ now: BEDTIME });
+      const s = await seed(h.handle.db);
+      await bedtimeSchedule(h.handle.db, s.hh);
+      const [card] = await h.handle.db
+        .insert(proposals)
+        .values({ householdId: s.hh, childId: s.ollie, source: 'mcp', kind: 'pause', payload: { duration: 'until-bedtime' }, summary: 'Pause everything for Ollie until bedtime', createdAt: new Date(BEDTIME.getTime() - 40 * 60_000), expiresAt: new Date(BEDTIME.getTime() + 20 * 60_000) })
+        .returning();
+      const res = await h.app.inject({ method: 'POST', url: `/api/proposals/${card!.id}/approve`, headers: s.headers.dad });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual({ error: 'already_bedtime', detail: SENTENCE });
+      expect(await h.handle.db.select().from(overrides)).toEqual([]);
+      expect((await h.handle.db.select().from(proposals))[0]).toMatchObject({ status: 'declined' });
+    });
+  });
+
   it('makes no card when the person says no at the confirmation', async () => {
     h = await harness({ now: FREE, fetchClientMetadata: metadata });
     const s = await seed(h.handle.db);
