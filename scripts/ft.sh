@@ -4,6 +4,7 @@
 #   ./scripts/ft.sh owner-invite --origin https://family.example.com
 #   ./scripts/ft.sh recovery-link
 #   ./scripts/ft.sh help
+#   ./scripts/ft.sh practice start | stop | status   the practice family (scripts/practice.sh)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -37,6 +38,12 @@ fi
 [ "$ag_rc" = 0 ] || exit 1
 export ADGUARD_MODE ADGUARD_URL ADGUARD_USER ADGUARD_ALLOW_UNTESTED ADGUARD_CA_FILE
 [ "$ADGUARD_MODE" = bundled ] && export COMPOSE_PROFILES="${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}adguard-bundled"
+
+# The practice family (ADR 0033): its own service and database, never the live ones.
+if [ "${1:-}" = practice ]; then
+  shift
+  exec bash scripts/practice.sh "$@"
+fi
 
 # The Besu ledger's commands run in the worker service: it alone holds the ledger signer key and
 # reaches the node. The admin key comes on standard input, so never from a bare terminal, where

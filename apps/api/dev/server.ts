@@ -34,6 +34,7 @@ import { Changes } from '../src/events.js';
 import { sha256 } from '../src/auth/tokens.js';
 import { buildKioskServer } from '../src/kiosk/server.js';
 import { buildServer } from '../src/server.js';
+import { seedDemoIdeas } from '../src/practice/family.js';
 import { seedDemo } from './demo.js';
 import { resetEconomy, seedEconomy, type EconomySnapshot } from './economy.js';
 
@@ -80,13 +81,7 @@ if (demo) {
   const family = await seedDemo(db, origin);
   economy = await seedEconomy(db, family, { roblox: family.roblox.id, youtubeGrant: family.youtubeGrant.id });
   householdId = family.householdId;
-  // Ollie's own ideas, from the mock.
-  await db.insert(ideas).values([
-    { childId: family.ollie.id, text: 'Trampoline tricks', picture: 'ball' },
-    { childId: family.ollie.id, text: 'Build a den', picture: 'tent' },
-    { childId: family.ollie.id, text: 'Draw a comic', picture: 'pencil' },
-    { childId: family.ollie.id, text: 'Kick-ups', picture: 'ball' },
-  ]);
+  await seedDemoIdeas(db, family.ollie.id);
   await newChain();
   setInterval(() => void settle(), 2_000).unref();
   const fake = new FakeAdGuard();

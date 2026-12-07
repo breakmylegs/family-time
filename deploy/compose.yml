@@ -193,6 +193,52 @@ services:
     mem_limit: 192m
     cpus: 0.5
 
+  # The practice family (ADR 0033), only through ./scripts/ft.sh practice start, never by itself:
+  # the real api and kiosk with the mock's made-up family, in its own database, so phones and
+  # tablets can be tried before the real family uses them. Deliberately not the x-app template:
+  # it has the Postgres password and nothing else (no AdGuard password, master key, push key or
+  # sign-in secret), only the internal network (no way out) and Caddy's, and a fake AdGuard inside
+  # it. Its kiosk is published on the LAN address only, like the real one. It stops itself.
+  practice:
+    profiles: [practice]
+    image: family-time:${IMAGE_TAG:?IMAGE_TAG is set by scripts/update.sh}
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/app-secrets:mode=0700
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    command: ["node", "--max-old-space-size=160", "apps/api/dist/practice/server.js"]
+    environment:
+      PGHOST: postgres
+      PGUSER: family_time
+      PGDATABASE: family_time_practice
+      PGPASSWORD_FILE: /run/app-secrets/postgres_password
+      PRACTICE_KEY_SHA256: ${PRACTICE_KEY_SHA256:-}
+      PRACTICE_ENDS_AT: ${PRACTICE_ENDS_AT:-}
+      PRACTICE_ORIGIN: ${PRACTICE_ORIGIN:-}
+      PRACTICE_KIOSK_URL: http://${LAN_IP}:${PRACTICE_KIOSK_PORT:-8181}
+      LOG_LEVEL: info
+      TZ: Europe/London
+    secrets: [postgres_password]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3000 && printf 'GET /readyz HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && read -r -t 4 _ code _ <&3 && [[ $$code == 2[0-9][0-9] ]]"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    ports:
+      - "${LAN_IP}:${PRACTICE_KIOSK_PORT:-8181}:3001"
+    networks:
+      internal: {}
+      proxy:
+        aliases: [family-time-practice]
+    mem_limit: 256m
+    cpus: 0.5
+    logging: *logging
+
   # The bundled AdGuard, only with the adguard-bundled profile (ADR 0022): by default Family time uses
   # an AdGuard already running elsewhere on the home network, and this never starts. When chosen,
   # port 53 is published on the server's LAN address only (LAN_IP, from deploy/.state/network.env),

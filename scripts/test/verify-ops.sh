@@ -17,7 +17,7 @@ chmod +x "$SHIMS"/* 2>/dev/null || true
 passed=0
 failed=0
 cases=0
-sections=" ${*:-backup restore verify measure baseline} "
+sections=" ${*:-backup restore verify measure baseline practice} "
 wants() { [[ "$sections" == *" $1 "* ]]; }
 
 new_case() {
@@ -468,6 +468,75 @@ mkdir -p "$C/nocg"
 run measure.sh FT_CGROUP_ROOT="$C/nocg" -- --baseline 1 --label idle
 expect_rc 3
 expect_out "no cgroup v2 at"
+end_case
+fi
+
+if wants practice; then
+echo "verify-ops: ft.sh practice"
+
+practice_case() {
+  new_case "$1"
+  cp "$REPO/scripts/practice.sh" "$H/scripts/"
+  echo 'PRACTICE_ORIGIN=https://practice.example' > "$H/deploy/.state/practice.env"
+}
+
+practice_case "starts a fresh practice family, touching only its own service and database, and prints a link whose key matches"
+run ft.sh -- practice start
+expect_rc 0
+expect_order "rm --stop --force practice" "drop database if exists family_time_practice with \(force\)"
+expect_order "drop database if exists family_time_practice" "create database family_time_practice"
+expect_order "create database family_time_practice" "up -d --no-deps --wait practice"
+expect_out "^  https://practice\.example/practice/enter\?key=[A-Za-z0-9_-]{43}$"
+expect_out "^  http://192\.0\.2\.10:8181$"
+expect_out "ready until [0-9]{2}:[0-9]{2} \(London time\)"
+key=$(grep -o 'key=[A-Za-z0-9_-]*' "$C/out.log" | cut -d= -f2)
+expect_recorded "PRACTICE_KEY_SHA256=$(printf '%s' "$key" | sha256sum | cut -d' ' -f1) "
+expect_recorded "PRACTICE_ORIGIN=https://practice\.example$"
+grep -q "$key" "$C/calls.log" "$C/calls.log.recorded" && fail_check "the key itself reached docker"
+# Nothing live: no other service started, stopped or recreated, and never the family's database.
+expect_no_call " up .*(api|worker|postgres|adguard|besu)"
+expect_no_call " (stop|restart|down) "
+expect_no_call "database (if exists )?family_time( |$)"
+end_case
+
+practice_case "lasts the hours asked for, and refuses more than 12"
+run ft.sh -- practice start --hours 13
+expect_rc 2
+expect_no_call "up -d"
+end_case
+
+practice_case "cleans up when it cannot start, and shows why"
+run ft.sh SHIM_FAIL=practiceup -- practice start
+expect_rc 1
+expect_out "did not start"
+expect_out "PGDATABASE must be family_time_practice"
+up_at=$(grep -n "up -d --no-deps --wait practice" "$C/calls.log" | head -n 1 | cut -d: -f1)
+rm_at=$(grep -n "rm --stop --force practice" "$C/calls.log" | tail -n 1 | cut -d: -f1)
+[ -n "$up_at" ] && [ -n "$rm_at" ] && [ "$rm_at" -gt "$up_at" ] || fail_check "the practice service was not removed after the failed start"
+[ "$(grep -c 'drop database if exists family_time_practice' "$C/calls.log")" = 2 ] || fail_check "the database was not dropped after the failed start"
+end_case
+
+practice_case "needs the practice hostname first"
+rm "$H/deploy/.state/practice.env"
+run ft.sh -- practice start
+expect_rc 1
+expect_out "practice\.env is missing"
+expect_no_call "create database"
+end_case
+
+practice_case "refuses a practice.env that holds anything else"
+printf 'PRACTICE_ORIGIN=https://practice.example\nIMAGE_TAG=evil\n' > "$H/deploy/.state/practice.env"
+run ft.sh -- practice start
+expect_rc 1
+expect_out "may only hold"
+expect_no_call "create database"
+end_case
+
+practice_case "stops it and deletes its database"
+run ft.sh -- practice stop
+expect_rc 0
+expect_order "rm --stop --force practice" "drop database if exists family_time_practice"
+expect_out "its database is gone"
 end_case
 fi
 

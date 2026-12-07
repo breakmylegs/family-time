@@ -14,6 +14,16 @@ case "$args" in
   # scripts/measure.sh. $SHIM_BLOCK is the chain's height, $SHIM_CHAIN_BYTES its folder's size.
   " version --format "*) echo 29.1.0; exit 0 ;;
   " compose version --short ") echo 2.40.0; exit 0 ;;
+  # scripts/practice.sh (ADR 0033). The practice service's settings are recorded, so a case can
+  # check the key's hash; `practiceup` makes it fail to start.
+  *" exec -T postgres psql -U family_time -d postgres "*) exit 0 ;;
+  *" rm --stop --force practice "*) exit 0 ;;
+  *" up -d --no-deps --wait practice "*)
+    echo "PRACTICE_KEY_SHA256=${PRACTICE_KEY_SHA256:-} PRACTICE_ENDS_AT=${PRACTICE_ENDS_AT:-} PRACTICE_ORIGIN=${PRACTICE_ORIGIN:-}" >> "$SHIM_LOG.recorded"
+    fails practiceup && exit 1
+    exit 0 ;;
+  *" logs --no-color practice "*) echo "practice: PGDATABASE must be family_time_practice"; exit 0 ;;
+  *" ps --status running -q practice "*) exit 0 ;;
   # measure.sh --baseline: the containers by name, their main process, their health checks.
   " ps --filter label=com.docker.compose.project=family-time --format {{.Names}} {{.ID}} ") printf 'family-time-besu-1 c1\nfamily-time-api-1 c3\n'; exit 0 ;;
   " inspect -f {{.State.Pid}} c1 ") echo 101; exit 0 ;;

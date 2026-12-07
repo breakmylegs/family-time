@@ -4,6 +4,8 @@ Release notes the app shows on its System page (from Phase 8). One plain line pe
 
 ## 0.15.1
 
+- A practice family, for trying Family time on your phones and tablets before the family uses it. `./scripts/ft.sh practice start` gives you a link to sign in as Mum, Dad or Gran, and a practice kiosk where you can be Ollie or Jamie. Nothing in it reaches your real family, your AdGuard or anyone's phone, and it switches itself off after three hours.
+
 - Updates need much less memory on a small server, because they build fewer parts at once. Family time's health check also costs the server less. `./scripts/measure.sh --baseline 600` measures each part of Family time over ten minutes and saves the results as a table.
 
 - A first update now works from a fresh start: over an empty database, and with a bundled AdGuard that hasn't been set up yet. Family time starts, and says plainly that AdGuard is waiting for `./scripts/ft.sh adguard-setup --yes`, rather than reporting it as stopped.
