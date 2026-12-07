@@ -14,6 +14,20 @@ case "$args" in
   # scripts/measure.sh. $SHIM_BLOCK is the chain's height, $SHIM_CHAIN_BYTES its folder's size.
   " version --format "*) echo 29.1.0; exit 0 ;;
   " compose version --short ") echo 2.40.0; exit 0 ;;
+  # measure.sh --baseline: the containers by name, their main process, their health checks.
+  " ps --filter label=com.docker.compose.project=family-time --format {{.Names}} {{.ID}} ") printf 'family-time-besu-1 c1\nfamily-time-api-1 c3\n'; exit 0 ;;
+  " inspect -f {{.State.Pid}} c1 ") echo 101; exit 0 ;;
+  " inspect -f {{.State.Pid}} c3 ") echo 102; exit 0 ;;
+  *"Config.Healthcheck"*" c1 ") echo "/family-time-besu-1 none"; exit 0 ;;
+  *"Config.Healthcheck"*" c2 ") echo '/family-time-postgres-1 10000000000 ["CMD-SHELL","pg_isready -U family_time -d family_time"]'; exit 0 ;;
+  *" exec -T postgres psql "*"pg_stat_database"*)
+    # Twice: before and after the baseline, a minute's worth apart at the rates below.
+    n=$(cat "$SHIM_LOG.pg" 2>/dev/null || echo 0); echo $((n + 1)) > "$SHIM_LOG.pg"
+    if [ "$n" = 0 ]; then printf 'xact 1000\nwal 1048576\npublic.heartbeat 10\npgboss.job 100\npublic.people 5\n'
+    else printf 'xact 1001\nwal 1049600\npublic.heartbeat 11\npgboss.job 101\npublic.people 5\n'; fi
+    exit 0 ;;
+  *" exec -T postgres psql "*"from pgboss.job"*) printf 'heartbeat 20\nreconcile 10\n'; exit 0 ;;
+  *" exec -T worker node -e "*"dns_info"*) printf 'mode: bundled\nDNS cache: 4194304 bytes, optimistic true\nfilter lists on: 2, rules 150000, update every 24 h\n'; exit 0 ;;
   *" ps -q --filter label=com.docker.compose.project=family-time "*) printf 'c1\nc2\n'; exit 0 ;;
   " inspect -f "*" c1 ") echo "/family-time-besu-1 memory limit 1073741824 bytes, cpus 1000000000 (billionths)"; exit 0 ;;
   " inspect -f "*" c2 ") echo "/family-time-postgres-1 memory limit 268435456 bytes, cpus 1000000000 (billionths)"; exit 0 ;;

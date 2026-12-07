@@ -143,10 +143,12 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    # Every 30 s, not 10 (ADR 0028): each check starts a Node process of its own. Three misses in a
-    # row (90 s) still mark it unhealthy; update.sh waits up to 180 s for the first healthy check.
+    # Every 30 s (ADR 0028). The same question of /readyz as before, asked by bash over its own
+    # /dev/tcp rather than by a new Node process each time (ADR 0032): a few milliseconds of CPU
+    # instead of a few hundred, and no 40 MB process twice a minute. Any 2xx is healthy. Three
+    # misses in a row (90 s) still mark it unhealthy; update.sh waits up to 180 s for the first.
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3000 && printf 'GET /readyz HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && read -r -t 4 _ code _ <&3 && [[ $$code == 2[0-9][0-9] ]]"]
       interval: 30s
       timeout: 5s
       retries: 3

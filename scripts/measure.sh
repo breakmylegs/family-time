@@ -8,6 +8,13 @@
 #   ./scripts/measure.sh --watch 3600    the peak while something else runs (for example
 #                                        ./scripts/update.sh in another terminal): samples every
 #                                        5 seconds for up to an hour, Ctrl-C ends it early
+#   ./scripts/measure.sh --baseline 600 --label idle
+#                                        ten minutes of normal life (ADR 0032): memory, RSS and
+#                                        page cache, CPU average and peak and disk writes for each
+#                                        container and each process in it, the busiest processes
+#                                        outside them, health checks, Postgres's writes per minute,
+#                                        pg-boss jobs by queue, and AdGuard's cache and filter
+#                                        lists. Saved as a table in .deploy/measure/
 #
 # Each report adds a line to .deploy/measure/history.tsv, so the next one can say how much the
 # chain and the database grew per day since the first. Only reads: it changes nothing in the stack.
@@ -20,21 +27,33 @@ source scripts/lib/deploy-lib.sh
 
 sample=60
 watch=0
+baseline_s=0
+label=now
 while [ $# -gt 0 ]; do
   case $1 in
     --sample) sample=${2:-}; shift 2 ;;
     --watch) watch=${2:-}; shift 2 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    --baseline) baseline_s=${2:-}; shift 2 ;;
+    --label) label=${2:-}; shift 2 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "measure.sh: unknown option $1 (try -h)" >&2; exit 2 ;;
   esac
 done
-[[ "$sample" =~ ^[0-9]+$ ]] && [[ "$watch" =~ ^[0-9]+$ ]] || { echo "measure.sh: --sample and --watch take a number of seconds" >&2; exit 2; }
+[[ "$sample" =~ ^[0-9]+$ ]] && [[ "$watch" =~ ^[0-9]+$ ]] && [[ "$baseline_s" =~ ^[0-9]+$ ]] || { echo "measure.sh: --sample, --watch and --baseline take a number of seconds" >&2; exit 2; }
+[[ "$label" =~ ^[a-z0-9-]{1,32}$ ]] || { echo "measure.sh: --label is a short name in lower case, such as idle or burst" >&2; exit 2; }
 
 export IMAGE_TAG
 IMAGE_TAG=$(state_read current)
 IMAGE_TAG=${IMAGE_TAG:-none}
 
 section() { printf '\n===== %s\n' "$*"; }
+
+if [ "$baseline_s" -gt 0 ]; then
+  # shellcheck source=lib/baseline.sh
+  source scripts/lib/baseline.sh
+  baseline "$baseline_s" "$label"
+  exit $?
+fi
 
 # MiB from a docker size like 512MiB, 1.5GiB, 300kB or 0B.
 to_mib() {

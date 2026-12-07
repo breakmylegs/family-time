@@ -17,7 +17,7 @@ chmod +x "$SHIMS"/* 2>/dev/null || true
 passed=0
 failed=0
 cases=0
-sections=" ${*:-backup restore verify measure} "
+sections=" ${*:-backup restore verify measure baseline} "
 wants() { [[ "$sections" == *" $1 "* ]]; }
 
 new_case() {
@@ -84,7 +84,8 @@ end_case() {
   else
     failed=$((failed + 1))
     echo "  FAIL  $CASE_NAME (exit $RC)"
-    sed 's/^/        | /' "$C/out.log" | tail -n 15
+    # In full: a failing case's whole output, never its last few lines.
+    sed 's/^/        | /' "$C/out.log"
   fi
 }
 
@@ -316,14 +317,15 @@ expect_rc 2
 end_case
 fi
 
-if wants measure; then
-echo "verify-ops: measure.sh"
-
 measure_case() {
   new_case "$1"
   cp "$REPO/scripts/measure.sh" "$H/scripts/"
+  cp "$REPO/scripts/lib/baseline.sh" "$H/scripts/lib/"
   printf 'LEDGER_ADAPTER=besu\nCOMPOSE_PROFILES=ledger-besu\n' > "$H/deploy/.state/ledger.env"
 }
+
+if wants measure; then
+echo "verify-ops: measure.sh"
 
 measure_case "reports every container, the chain, Postgres and Docker's disk, in full"
 run measure.sh -- --sample 1
@@ -378,6 +380,94 @@ end_case
 measure_case "refuses an option it does not know"
 run measure.sh -- --everything
 expect_rc 2
+end_case
+fi
+
+if wants baseline; then
+echo "verify-ops: measure.sh --baseline"
+
+# A fake cgroup v2 tree and /proc for --baseline. Besu's container and its java process use a
+# quarter of a core while the baseline runs, through a writer in the background; the api's stand still.
+fake_kernel() {
+  K="$C/kernel"
+  local g
+  for g in docker-c1.scope docker-c3.scope docker.service; do mkdir -p "$K/cg/system.slice/$g"; done
+  : > "$K/cg/cgroup.controllers"
+  for g in docker-c1.scope docker-c3.scope docker.service; do echo "usage_usec 1000000" > "$K/cg/system.slice/$g/cpu.stat"; done
+  echo 314572800 > "$K/cg/system.slice/docker-c1.scope/memory.current"
+  printf 'anon 262144000\nfile 41943040\n' > "$K/cg/system.slice/docker-c1.scope/memory.stat"
+  echo 400556032 > "$K/cg/system.slice/docker-c1.scope/memory.peak"
+  echo '8:0 rbytes=0 wbytes=1048576 rios=0 wios=1' > "$K/cg/system.slice/docker-c1.scope/io.stat"
+  echo 104857600 > "$K/cg/system.slice/docker-c3.scope/memory.current"
+  printf 'anon 94371840\nfile 10485760\n' > "$K/cg/system.slice/docker-c3.scope/memory.stat"
+  mkdir -p "$K/proc/101" "$K/proc/102" "$K/proc/5"
+  echo '0::/system.slice/docker-c1.scope' > "$K/proc/101/cgroup"
+  echo '0::/system.slice/docker-c3.scope' > "$K/proc/102/cgroup"
+  echo '0::/system.slice/docker.service' > "$K/proc/5/cgroup"
+  printf 'VmRSS:\t 307200 kB\n' > "$K/proc/101/status"
+  printf 'VmRSS:\t 98304 kB\n' > "$K/proc/102/status"
+  printf 'VmRSS:\t 61440 kB\n' > "$K/proc/5/status"
+  echo '101 (java) S 1 1 1 0 -1 0 0 0 0 0 50 0 0 0 20 0 50' > "$K/proc/101/stat"
+  echo '102 (node main) S 1 1 1 0 -1 0 0 0 0 0 30 0 0 0 20 0 12' > "$K/proc/102/stat"
+  echo '5 (dockerd) S 1 1 1 0 -1 0 0 0 0 0 7 0 0 0 20 0 9' > "$K/proc/5/stat"
+  echo 'cpu  1000 0 500 8000 10 0 0 0 0 0' > "$K/proc/stat"
+  printf 'MemTotal:        4028000 kB\nMemAvailable:    2980000 kB\nCached:           512000 kB\nSwapTotal:       1048576 kB\nSwapFree:        1048576 kB\n' > "$K/proc/meminfo"
+  echo '   8       0 sda 100 0 800 10 200 0 4096 20 0 0 0' > "$K/proc/diskstats"
+  local ticks
+  ticks=$(getconf CLK_TCK 2>/dev/null || echo 100)
+  (
+    t0=${EPOCHREALTIME/./}
+    while [ -e "$K/cg" ]; do
+      t=${EPOCHREALTIME/./}
+      e=$((t - t0))
+      echo "usage_usec $((1000000 + e / 4))" > "$K/cg/system.slice/docker-c1.scope/cpu.stat.new" && mv "$K/cg/system.slice/docker-c1.scope/cpu.stat.new" "$K/cg/system.slice/docker-c1.scope/cpu.stat"
+      echo "101 (java) S 1 1 1 0 -1 0 0 0 0 0 $((50 + e * ticks / 4000000)) 0 0 0 20 0 50" > "$K/proc/101/stat.new" && mv "$K/proc/101/stat.new" "$K/proc/101/stat"
+      # No sleep: each mv already costs a process start, which is slow on Windows.
+    done
+  ) &
+  WRITER=$!
+}
+
+measure_case "takes a baseline from the kernel's counters: each container, each process, the host, Postgres and AdGuard"
+fake_kernel
+run measure.sh FT_CGROUP_ROOT="$K/cg" FT_PROC_ROOT="$K/proc" FT_BASELINE_STEP=2 -- --baseline 6 --label idle
+kill "$WRITER" 2>/dev/null; wait "$WRITER" 2>/dev/null
+expect_rc 0
+expect_out "^===== baseline: idle, 6 seconds"
+# Besu's container: 300 MiB now, 250 anon, 40 cache, 382 at its lifetime peak, a quarter of a core
+# (the writer is a little uneven on a slow machine, so 15 to 35).
+expect_out "^\| family-time-besu-1 \| 300\.0 \| 300\.0 \| 250\.0 \| 40\.0 \| 382\.0 \| (1[5-9]|2[0-9]|3[0-5])\.[0-9]{2} \| [0-9]+\.[0-9]{2} \| 0\.0 \|"
+expect_out "^\| family-time-api-1 \| 100\.0 \| 100\.0 \| 90\.0 \| 10\.0 \| unknown \| 0\.00 \|"
+expect_out "^\| docker\.service \|"
+expect_out "^\| \*\*all containers\*\* \| 400\.0 \|"
+expect_out "^\| \*\*host\*\* \(used = total less available\) \| 1023 \|"
+expect_out "page cache 500 MiB, swap used 0 MiB"
+expect_out "^\| family-time-besu-1 \| java \| 101 \| 300\.0 \| (1[5-9]|2[0-9]|3[0-5])\.[0-9]{2} \|"
+expect_out "^\| family-time-api-1 \| node_main \| 102 \| 96\.0 \| 0\.00 \|"
+expect_out "^\| docker\.service \| dockerd \| 5 \| 60\.0 \| 0\.00 \|"
+expect_out "family-time-postgres-1 10000000000 \[\"CMD-SHELL\",\"pg_isready"
+expect_out "^  transactions: [0-9.]+"
+expect_out "^  rows written to public\.heartbeat: [0-9.]+"
+expect_out "^  rows written to pgboss\.job: [0-9.]+"
+grep -q "rows written to public.people" "$C/out.log" && fail_check "a table with no writes is listed"
+expect_out "^  heartbeat 20"
+expect_out "DNS cache: 4194304 bytes"
+expect_out "^saved: \.deploy/measure/baseline-idle-[0-9T]+Z\.md"
+ls "$H"/.deploy/measure/baseline-idle-*.md > /dev/null 2>&1 || fail_check "the baseline was not saved"
+expect_no_call " (stop|rm|down|up|restart|kill) "
+expect_no_call " stats "
+end_case
+
+measure_case "refuses a baseline label that is not a short name"
+run measure.sh -- --baseline 3 --label "Idle Now"
+expect_rc 2
+end_case
+
+measure_case "says so when there is no cgroup v2 to read"
+mkdir -p "$C/nocg"
+run measure.sh FT_CGROUP_ROOT="$C/nocg" -- --baseline 1 --label idle
+expect_rc 3
+expect_out "no cgroup v2 at"
 end_case
 fi
 

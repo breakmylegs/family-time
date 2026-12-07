@@ -11,6 +11,10 @@ const inImage = process.argv.includes('--in-image');
 // Each package's vitest already runs up to 3 workers. Two packages at once on a small machine starve the
 // CPU-heavy property tests into timeouts, so below 8 CPUs the packages are tested one after another (ADR 0025).
 const testConcurrency = process.env.GATE_TEST_CONCURRENCY ?? (availableParallelism() >= 8 ? '2' : '1');
+// Turbo's default is 10 tasks at once. On a two-core server that is a dozen tsc processes side by
+// side for no gain in speed, and it was most of a deploy's memory peak (ADR 0032). Below 8 CPUs,
+// one task per CPU.
+const buildConcurrency = process.env.GATE_BUILD_CONCURRENCY ?? (availableParallelism() >= 8 ? '10' : String(Math.max(1, availableParallelism())));
 const withDeploy = inImage || process.argv.includes('--with-deploy');
 
 const steps = [
@@ -18,7 +22,7 @@ const steps = [
   ['dashes', ['run', 'check:dashes']],
   ['secrets', ['run', 'check:secrets']],
   ['test', ['exec', 'turbo', 'run', 'test', `--concurrency=${testConcurrency}`, '--output-logs=errors-only']],
-  ['build', ['exec', 'turbo', 'run', 'build', '--output-logs=errors-only']],
+  ['build', ['exec', 'turbo', 'run', 'build', `--concurrency=${buildConcurrency}`, '--output-logs=errors-only']],
   // Browsers drive the real api on PGlite. The image has no browsers, so this runs here only.
   ...(inImage ? [] : [['e2e', ['exec', 'playwright', 'test']]]),
   // update.sh's scenario tests start a few hundred processes. That takes seconds on Linux and about
@@ -26,7 +30,7 @@ const steps = [
   // the image, which means update.sh tests the new version of itself before using it, and on the
   // laptop only with --with-deploy (pnpm gate:full) after a change to the deploy scripts.
   ...(withDeploy ? [['deploy-scripts', ['run', 'test:deploy']], ['ops-scripts', ['run', 'test:ops']]] : []),
-  ['typecheck', ['exec', 'turbo', 'run', 'typecheck', '--output-logs=errors-only']],
+  ['typecheck', ['exec', 'turbo', 'run', 'typecheck', `--concurrency=${buildConcurrency}`, '--output-logs=errors-only']],
 ];
 
 const pnpm = process.env.npm_execpath?.includes('pnpm') ? process.env.npm_execpath : null;

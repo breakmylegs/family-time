@@ -53,7 +53,9 @@ RUN forge build --sizes && forge test -vv
 FROM deps AS build
 COPY . .
 COPY --from=contracts /app/contracts/out/FamilyLedger.sol/FamilyLedger.json contracts/out/FamilyLedger.sol/FamilyLedger.json
-RUN pnpm exec turbo run build
+# One build task per CPU below 8, not turbo's default 10 (ADR 0032): on a two-core server ten at
+# once only multiplies the memory a deploy needs.
+RUN n=$(nproc); [ "$n" -ge 8 ] && n=10; pnpm exec turbo run build --concurrency="$n"
 
 # The gate: the same script as on the laptop. update.sh runs this image with no network, before
 # anything live changes. Built only with --target test, so production never carries it.
