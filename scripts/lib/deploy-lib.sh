@@ -173,8 +173,8 @@ compose() {
       [ -f "$env" ] || continue
     # Only the settings each is for, checked before the shell reads them, so neither can run a
     # command or change IMAGE_TAG or anything else.
-    if [ "$env" = deploy/.state/network.env ] && grep -Evq '^(#.*|LAN_IP=[0-9]{1,3}(\.[0-9]{1,3}){3}|KIOSK_HOST_PORT=[0-9]{2,5}|)$' "$env"; then
-      echo "deploy/.state/network.env may only hold LAN_IP=<the server's LAN address> and KIOSK_HOST_PORT=<port>." >&2
+    if [ "$env" = deploy/.state/network.env ] && grep -Evq '^(#.*|LAN_IP=[0-9]{1,3}(\.[0-9]{1,3}){3}|KIOSK_HOST_PORT=[0-9]{2,5}|KIOSK_PUBLIC_URL=http://[A-Za-z0-9.-]+(:[0-9]{2,5})?|)$' "$env"; then
+      echo "deploy/.state/network.env may only hold LAN_IP=<the address the kiosk is published on>, KIOSK_HOST_PORT=<port> and KIOSK_PUBLIC_URL=http://<the address people open>." >&2
       exit 1
     fi
     if [ "$env" = deploy/.state/ledger.env ] && grep -Evq '^(#.*|LEDGER_ADAPTER=(postgres|besu)|COMPOSE_PROFILES=(ledger-besu|ai-local|ledger-besu,ai-local)|)$' "$env"; then

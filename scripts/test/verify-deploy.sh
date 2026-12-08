@@ -105,6 +105,13 @@ expect_call() { grep -qE -- "$1" "$C/calls.log" || fail_check "no docker call ma
 expect_no_call() { ! grep -qE -- "$1" "$C/calls.log" || fail_check "unexpected docker call matching: $1"; }
 expect_out() { grep -qE -- "$1" "$C/out.log" || fail_check "output has no line matching: $1"; }
 expect_state() { [ "$(cat "$H/deploy/.state/$1" 2>/dev/null)" = "$2" ] || fail_check "state $1 is '$(cat "$H/deploy/.state/$1" 2>/dev/null)', expected '$2'"; }
+# The last call matching $2 comes after the first call matching $1.
+expect_later() {
+  local a b
+  a=$(grep -nE -- "$1" "$C/calls.log" | head -n 1 | cut -d: -f1)
+  b=$(grep -nE -- "$2" "$C/calls.log" | tail -n 1 | cut -d: -f1)
+  [ -n "$a" ] && [ -n "$b" ] && [ "$b" -gt "$a" ] || fail_check "expected '$2' after '$1'"
+}
 expect_no_lock() { [ ! -e "$H/.deploy/lock" ] || fail_check "the lock was left behind"; }
 
 end_case() {
@@ -147,6 +154,10 @@ case_1() {
   [ -n "$check_at" ] && [ -n "$pg_at" ] && [ "$check_at" -lt "$pg_at" ] \
     || fail_check "the start-up check did not come before the real-Postgres tests"
   expect_call "compose.test.yml up .*IMAGE_TAG=$tag"
+  # ADR 0034: restore.sh --live into a deployed stack, on real Postgres, before the project goes.
+  expect_call "compose.test.yml run --rm restore-test .*IMAGE_TAG=$tag"
+  expect_later "compose.test.yml up " "compose.test.yml run --rm restore-test"
+  expect_later "compose.test.yml run --rm restore-test" "compose.test.yml down"
   expect_call "compose.test.yml down"
   expect_call "run --rm migrate .*IMAGE_TAG=$tag"
   expect_call "up -d api worker .*IMAGE_TAG=$tag"
@@ -319,6 +330,18 @@ case_4() {
   run_update SHIM_FAIL=pgtests
   expect_rc 15
   expect_call "compose.test.yml down -v"
+  expect_no_call "run --rm migrate"
+  # restore-test runs only once the other real-Postgres tests have passed.
+  expect_no_call "compose.test.yml run --rm restore-test"
+  end_case
+}
+
+case_39() {
+  new_case "a restore into a deployed stack that fails stops the deploy, and the test project is still removed (ADR 0034)"
+  run_update SHIM_FAIL=restoretest
+  expect_rc 15
+  expect_call "compose.test.yml run --rm restore-test"
+  expect_later "compose.test.yml run --rm restore-test" "compose.test.yml down -v"
   expect_no_call "run --rm migrate"
   end_case
 }
@@ -570,7 +593,7 @@ case_34() {
   end_case
 }
 
-ALL_CASES=$(seq 1 38)
+ALL_CASES=$(seq 1 39)
 # FT_CASES="6 7 8" runs only those cases. On the Windows laptop a full run can exhaust the process
 # table, so run it there in batches; on Linux run all of them.
 SELECTED=${FT_CASES:-$ALL_CASES}

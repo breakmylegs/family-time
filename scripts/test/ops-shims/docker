@@ -10,13 +10,24 @@ echo "docker $*" >> "$SHIM_LOG"
 fails() { [[ ",${SHIM_FAIL:-}," == *",$1,"* ]]; }
 args=" $* "
 
+# Like the real `docker compose exec`, the drill's calls read whatever waits on standard input, and
+# this records it, so a case can prove restore.sh gives them /dev/null (ADR 0034).
+if [[ "$args" == *" -p family-time-restore "* ]] && IFS= read -r -t 1 stdin_line; then
+  echo "drill read stdin: $stdin_line" >> "$SHIM_LOG"
+fi
+
 case "$args" in
+  # restore.sh --live (ADR 0034): the restore into a database of its own (`livepgrestore` fails it).
+  *" exec -T postgres pg_restore -U family_time -d family_time_restoring "*) cat > /dev/null; fails livepgrestore && exit 1; exit 0 ;;
   # scripts/measure.sh. $SHIM_BLOCK is the chain's height, $SHIM_CHAIN_BYTES its folder's size.
   " version --format "*) echo 29.1.0; exit 0 ;;
   " compose version --short ") echo 2.40.0; exit 0 ;;
   # scripts/practice.sh (ADR 0033). The practice service's settings are recorded, so a case can
   # check the key's hash; `practiceup` makes it fail to start.
-  *" exec -T postgres psql -U family_time -d postgres "*) exit 0 ;;
+  # SQL on the postgres database: practice.sh's, and restore.sh --live's swap (`swap` refuses renames).
+  *" exec -T postgres psql -U family_time -d postgres "*)
+    fails swap && [[ "$args" == *" rename to "* ]] && exit 1
+    exit 0 ;;
   *" rm --stop --force practice "*) exit 0 ;;
   *" up -d --no-deps --wait practice "*)
     echo "PRACTICE_KEY_SHA256=${PRACTICE_KEY_SHA256:-} PRACTICE_ENDS_AT=${PRACTICE_ENDS_AT:-} PRACTICE_ORIGIN=${PRACTICE_ORIGIN:-}" >> "$SHIM_LOG.recorded"
@@ -80,6 +91,8 @@ case "$args" in
     sql=${*: -1}
     table=${sql##* }
     [[ " ${SHIM_MISSING:-} " == *" $table "* ]] && exit 1
+    # Missing only from the database --live restored into, so the drill before it still passes.
+    [[ "$args" == *" -d family_time_restoring "* && " ${SHIM_MISSING_LIVE:-} " == *" $table "* ]] && exit 1
     if [ "$table" = drizzle.__drizzle_migrations ]; then echo "${SHIM_MIGRATIONS:-12}"; else echo 3; fi
     exit 0 ;;
   *"/cli.js backup-recorded "*) echo "${*#*cli.js }" >> "$SHIM_LOG.recorded"; exit 0 ;;

@@ -50,10 +50,12 @@ The drill restores into a separate, throwaway database with no network, checks t
 2. `sudo ./scripts/restore.sh --keys --repo /path/to/keys-repository` and type the keys password. This puts `secrets/` and the state files back.
 3. `sudo ./scripts/init.sh` adds anything missing, without replacing what was restored.
 4. `./scripts/update.sh` deploys an empty stack.
-5. `sudo ./scripts/restore.sh --live` and type `restore live`. This puts the data back and starts everything.
+5. `sudo ./scripts/restore.sh --live` and type `restore live`. This puts the data back and starts everything. From a script, or anything without a terminal, give the answer up front instead: `sudo ./scripts/restore.sh --live --confirm "restore live"`.
 6. `./scripts/verify.sh --url https://your-family-address` should be all green.
 
 `--live` also works on the same server, to go back to last night. It keeps a copy of the database as it was, in `backups/pre-restore/`, first.
+
+`--live` doesn't write over the live database (ADR 0034). It restores the backup into a database of its own, checks it there, and only then swaps it in, with the app and worker stopped. That's why it works on a freshly deployed stack: the worker has already made its job tables there, and those can't be dropped and made again in place. If the restore or its check fails, the live database is left exactly as it was, and the stack starts again.
 
 ## Checking the server
 

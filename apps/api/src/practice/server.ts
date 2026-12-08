@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { readBuildInfo } from '../build.js';
 import { Changes } from '../events.js';
+import { kioskAddresses } from '../kiosk/address.js';
 import { buildKioskServer } from '../kiosk/server.js';
 import { buildServer } from '../server.js';
 import { MOCK_MOMENT, seedDemo, seedDemoEconomy, seedDemoIdeas } from './family.js';
@@ -36,7 +37,9 @@ if (problems.length) {
 }
 const origin = process.env.PRACTICE_ORIGIN!;
 const endsAt = new Date(process.env.PRACTICE_ENDS_AT!);
-const kioskUrl = process.env.PRACTICE_KIOSK_URL;
+// Where its kiosk is published, and where people open it (ADR 0034).
+const kioskAt = kioskAddresses(process.env.PRACTICE_KIOSK_URL, process.env.PRACTICE_KIOSK_PUBLIC_URL);
+const kioskUrl = kioskAt.shown;
 
 const pool = new pg.Pool({ ...connectionConfig(), max: 5 });
 const db = drizzle(pool, { schema }) as unknown as Db;
@@ -99,7 +102,6 @@ const app = await buildServer({
 });
 practiceRoutes(app, { db, now, config: { keySha256: process.env.PRACTICE_KEY_SHA256!, endsAt, ...(kioskUrl ? { kioskUrl } : {}) } });
 
-const kioskHost = kioskUrl ? new URL(kioskUrl).host : undefined;
 const kiosk = await buildKioskServer({
   db,
   ledger,
@@ -107,7 +109,7 @@ const kiosk = await buildKioskServer({
   changes,
   notifyChange,
   logLevel: process.env.LOG_LEVEL ?? 'info',
-  ...(kioskHost ? { allowedHosts: [kioskHost, 'localhost:3001', '127.0.0.1:3001'] } : {}),
+  ...(kioskAt.allowedHosts ? { allowedHosts: kioskAt.allowedHosts } : {}),
   ...(existsSync(join(kioskDir, 'index.html')) ? { staticDir: kioskDir } : {}),
 });
 

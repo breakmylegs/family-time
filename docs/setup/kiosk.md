@@ -14,7 +14,7 @@ Fire tablets don't have Google Play.
 
 ## 2. Point it at the kiosk
 
-1. In Fully's settings, Web Content Settings, set the Start URL to `http://LAN_IP:8180` (your server's address, for example `http://192.168.1.10:8180`).
+1. In Fully's settings, Web Content Settings, set the Start URL to `http://LAN_IP:8180` (your server's address, for example `http://192.168.1.10:8180`). If the tablet reaches the kiosk through something else, use the address Settings shows instead (see below).
 2. Turn on Enable JavaScript Interface (Advanced Web Settings). The kiosk uses it to turn the screen off at bedtime.
 3. Under Motion Detection, turn on Enable Visual Motion Detection and Turn Screen On on Motion.
 4. Under Device Management, turn on Keep Screen On. At bedtime the kiosk turns the screen off itself, through the JavaScript Interface from step 2.
@@ -53,6 +53,16 @@ The kiosk works without any of this. Limiting which devices can reach the server
 ## Brothers and sisters
 
 When more than one child uses the tablet, the kiosk asks "Who's here?". To keep each child's home their own, set a PIN for each in Settings, Kiosk, PINs for brothers and sisters: four numbers you choose together. The kiosk then asks for it before opening their home. It asks again when someone taps Hi to change who's here, when the screen goes off, after five minutes untouched, and after the tablet restarts. After eight wrong tries it waits ten minutes before trying again, and the audit log notes it. The PIN section shows once you have two or more children. Turn a PIN off, or set a new one if it is forgotten, in the same place.
+
+## When the tablet reaches the kiosk through something else
+
+`LAN_IP` is where the kiosk is published. Sometimes the tablet can't open that address directly: for example, the server is somewhere else, and a reverse proxy at home forwards to it over a VPN. Then put the address the tablet should open in `deploy/.state/network.env`:
+
+```
+KIOSK_PUBLIC_URL=http://192.168.1.21:8180
+```
+
+Settings then shows that address next to the pairing code, and the kiosk answers to it as well as to `LAN_IP`. So the proxy can pass on either `Host`. The practice kiosk has the same setting, `PRACTICE_KIOSK_PUBLIC_URL`, in `deploy/.state/practice.env`. Run `./scripts/update.sh` after changing either file (ADR 0034).
 
 ## If something is wrong
 

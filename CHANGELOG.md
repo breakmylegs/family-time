@@ -4,6 +4,9 @@ Release notes the app shows on its System page (from Phase 8). One plain line pe
 
 ## 0.15.1
 
+- Restoring a backup onto a new server now works straight after the first update, as the setup guide describes. If the restore can't finish, your live data is left exactly as it was. `--confirm "restore live"` lets a script run it without a terminal.
+- If your tablet reaches the kiosk through another address, set `KIOSK_PUBLIC_URL`, and Settings shows that address with the pairing code.
+
 - A practice family, for trying Family time on your phones and tablets before the family uses it. `./scripts/ft.sh practice start` gives you a link to sign in as Mum, Dad or Gran, and a practice kiosk where you can be Ollie or Jamie. Nothing in it reaches your real family, your AdGuard or anyone's phone, and it switches itself off after three hours.
 
 - Updates need much less memory on a small server, because they build fewer parts at once. Family time's health check also costs the server less. `./scripts/measure.sh --baseline 600` measures each part of Family time over ten minutes and saves the results as a table.

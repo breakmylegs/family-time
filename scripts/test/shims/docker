@@ -33,6 +33,7 @@ case "$args" in
     exit 0 ;;
   *"compose.test.yml up "*) fails pgtests && exit 1; exit 0 ;;
   *"compose.test.yml down "*) exit 0 ;;
+  *"compose.test.yml run --rm restore-test"*) fails restoretest && exit 1; exit 0 ;;
   *" ps --status running -q postgres "*) [ "${SHIM_PG_RUNNING:-0}" = 1 ] && echo 3f2a1b; exit 0 ;;
   # The pre-deploy snapshot (ADR 0031): $SHIM_DUMP_BYTES is the dump's size (904 is pg_dump 18's for
   # an empty database), $SHIM_PG_TABLES how many tables the live database has, $SHIM_DUMP_TABLES how

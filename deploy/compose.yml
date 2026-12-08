@@ -42,8 +42,11 @@ x-app: &app
     LEDGER_ADAPTER: ${LEDGER_ADAPTER:-postgres}
     LEDGER_SIGNER_KEY_FILE: /run/app-secrets/ledger_signer_key
     BESU_RPC_URL: http://besu:8545
-    # The kiosk's address on the LAN, shown with a pairing code in Settings (ADR 0015).
+    # The kiosk's published address (ADR 0015), and, when something forwards to it, the address
+    # people open, which Settings then shows with a pairing code instead (ADR 0034). Both from
+    # deploy/.state/network.env.
     KIOSK_LAN_URL: http://${LAN_IP}:${KIOSK_HOST_PORT:-8180}
+    KIOSK_PUBLIC_URL: ${KIOSK_PUBLIC_URL:-}
     # Seals AI keys and signs MCP confirmations (ADR 0016). Only the api has the file; without it AI stays off.
     MASTER_KEY_FILE: /run/app-secrets/master_key
     # Owner sign-in through the household's sign-in service, such as Authelia or Authentik
@@ -220,6 +223,7 @@ services:
       PRACTICE_ENDS_AT: ${PRACTICE_ENDS_AT:-}
       PRACTICE_ORIGIN: ${PRACTICE_ORIGIN:-}
       PRACTICE_KIOSK_URL: http://${LAN_IP}:${PRACTICE_KIOSK_PORT:-8181}
+      PRACTICE_KIOSK_PUBLIC_URL: ${PRACTICE_KIOSK_PUBLIC_URL:-}
       LOG_LEVEL: info
       TZ: Europe/London
     secrets: [postgres_password]

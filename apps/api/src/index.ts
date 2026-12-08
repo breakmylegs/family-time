@@ -12,6 +12,7 @@ import { CHANGE_CHANNEL, vapidFromFile, vapidPublicFromFile } from '@family-time
 import { Oidc } from './auth/oidc.js';
 import { readBuildInfo } from './build.js';
 import { Changes } from './events.js';
+import { kioskAddresses } from './kiosk/address.js';
 import { buildKioskServer } from './kiosk/server.js';
 import { buildServer } from './server.js';
 
@@ -82,9 +83,11 @@ const oidc = oidcSecret ? new Oidc(oidcSecret) : undefined;
 const besu = process.env.LEDGER_ADAPTER === 'besu';
 
 const ledger = besu ? besuLedger(db) : postgresLedger(db);
+// Where the kiosk is published, and where people open it, when something forwards to it (ADR 0034).
+const kioskAt = kioskAddresses(process.env.KIOSK_LAN_URL, process.env.KIOSK_PUBLIC_URL);
 const app = await buildServer({
   db,
-  ...(process.env.KIOSK_LAN_URL ? { kioskUrl: process.env.KIOSK_LAN_URL } : {}),
+  ...(kioskAt.shown ? { kioskUrl: kioskAt.shown } : {}),
   ledger,
   ...(besu ? { ledgerAdapter: 'besu' as const } : {}),
   changes,
@@ -101,12 +104,11 @@ const app = await buildServer({
 // The kiosk's own server, on its own port, which Compose publishes on the LAN address only (ADR
 // 0015). Its jobs and requests become phone alerts for parents through the worker's alert queue.
 const kioskDir = process.env.KIOSK_DIST ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'kiosk', 'dist');
-const kioskHost = process.env.KIOSK_LAN_URL ? new URL(process.env.KIOSK_LAN_URL).host : undefined;
 const kiosk = await buildKioskServer({
   db,
   ledger,
-  // The tablet uses the LAN address; the container's own health check uses localhost.
-  ...(kioskHost ? { allowedHosts: [kioskHost, 'localhost:3001', '127.0.0.1:3001'] } : {}),
+  // Both addresses the tablet may come by; the container's own health check uses localhost.
+  ...(kioskAt.allowedHosts ? { allowedHosts: kioskAt.allowedHosts } : {}),
   logLevel: process.env.LOG_LEVEL ?? 'info',
   notifyChange,
   changes,

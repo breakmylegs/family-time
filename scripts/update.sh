@@ -231,6 +231,8 @@ deploy() {
   log "6/11 real-Postgres tests"
   local pg_rc=0
   IMAGE_TAG=$tag run_logged compose_test up --abort-on-container-exit --exit-code-from tests || pg_rc=$?
+  # restore.sh --live into a stack already deployed (ADR 0034), with the real pg_restore.
+  [ "$pg_rc" = 0 ] && { IMAGE_TAG=$tag run_logged compose_test run --rm restore-test < /dev/null || pg_rc=$?; }
   IMAGE_TAG=$tag run_logged compose_test down -v --remove-orphans || true
   [ "$pg_rc" = 0 ] || fail "$EXIT_PGTESTS" "the real-Postgres tests failed. Nothing live changed"
 

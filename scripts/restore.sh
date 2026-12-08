@@ -6,6 +6,11 @@
 #   ./scripts/restore.sh --list            the snapshots there are
 #   ./scripts/restore.sh --keys --repo R   a new server: put secrets/ and deploy/.state back first
 #   ./scripts/restore.sh --live            disaster recovery: put the data back into the live stack
+#   ./scripts/restore.sh --live --confirm "restore live"
+#                                          the same, with the answer given up front, for automation
+#
+# --live works on a stack already running, a freshly deployed one included (ADR 0034): the backup
+# goes into a database of its own, is checked there, and only then takes the live one's place.
 #
 # The drill never touches the live stack: it uses its own Compose project (deploy/compose.restore.yml)
 # with an in-memory Postgres and no network, and removes it at the end.
@@ -26,14 +31,16 @@ say() { printf '%s restore: %s\n' "$(TZ=Europe/London date '+%Y-%m-%d %H:%M:%S')
 mode=drill
 snapshot=latest
 keys_repo=""
+confirm=""
 while [ $# -gt 0 ]; do
   case $1 in
+    --confirm) confirm=${2:-}; shift 2 || shift ;;
     --snapshot) snapshot=${2:?--snapshot needs an id}; shift 2 ;;
     --list) mode=list; shift ;;
     --keys) mode=keys; shift ;;
     --repo) keys_repo=${2:?--repo needs the keys repository}; shift 2 ;;
     --live) mode=live; shift ;;
-    -h | --help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,20p' "$0"; exit 0 ;;
     *) say "unknown option $1. See ./scripts/restore.sh --help"; exit 42 ;;
   esac
 done
@@ -46,7 +53,9 @@ drill_up=0
 live_stopped=0
 locked=0
 # The scratch project, always by its own name, so COMPOSE_PROJECT_NAME can never point it at live.
-drill() { docker compose -p "$DRILL_PROJECT" -f deploy/compose.restore.yml "$@"; }
+# Standard input from /dev/null: none of these calls needs it, and `exec -T` would otherwise read
+# whatever is piped into this script, an answer meant for --live included.
+drill() { docker compose -p "$DRILL_PROJECT" -f deploy/compose.restore.yml "$@" < /dev/null; }
 cleanup() {
   local rc=$?
   [ "$drill_up" = 1 ] && RESTORE_DIR=$WORK drill down -v --remove-orphans >/dev/null 2>&1
@@ -121,12 +130,12 @@ shipped=$(grep -c '"tag":' packages/db/migrations/meta/_journal.json)
 check_db() {
   local ok=1 n t applied
   for t in "${REQUIRED[@]}"; do
-    n=$("$@" -At -c "select count(*) from $t" 2>/dev/null | tr -d '[:space:]') || n=""
+    n=$("$@" -At -c "select count(*) from $t" < /dev/null 2>/dev/null | tr -d '[:space:]') || n=""
     if [ -z "$n" ]; then say "  MISSING  $t"; ok=0; else say "  $(printf '%-16s' "$t") $n rows"; fi
   done
-  n=$("$@" -At -c "select count(*) from households" 2>/dev/null | tr -d '[:space:]') || n=0
+  n=$("$@" -At -c "select count(*) from households" < /dev/null 2>/dev/null | tr -d '[:space:]') || n=0
   [ "${n:-0}" -ge 1 ] || { say "  no household in the restored database"; ok=0; }
-  applied=$("$@" -At -c "select count(*) from drizzle.__drizzle_migrations" 2>/dev/null | tr -d '[:space:]') || applied=0
+  applied=$("$@" -At -c "select count(*) from drizzle.__drizzle_migrations" < /dev/null 2>/dev/null | tr -d '[:space:]') || applied=0
   if [ "${applied:-0}" -lt 1 ] || [ "${applied:-0}" -gt "$shipped" ]; then
     say "  migrations: $applied applied, this version ships $shipped"
     ok=0
@@ -169,11 +178,16 @@ drill_up=0
 IMAGE_TAG=$(state_read current)
 export IMAGE_TAG
 [ -n "$IMAGE_TAG" ] || { say "deploy first, so there is a stack to restore into: ./scripts/update.sh"; exit 10; }
-[ -t 0 ] || { say "--live asks you to confirm, so run it in a terminal"; exit 42; }
 echo
 echo "This replaces everything in the live database with the backup ($snapshot, $size bytes)."
 echo "Changes made since that backup are lost. A copy of the database as it is now is kept first."
-read -rp 'Type "restore live" to carry on: ' answer
+if [ -n "$confirm" ]; then
+  # Given up front (automation): it must be the same words a person would type.
+  answer=$confirm
+else
+  [ -t 0 ] || { say "--live asks you to confirm: run it in a terminal, or add --confirm \"restore live\""; exit 42; }
+  read -rp 'Type "restore live" to carry on: ' answer
+fi
 [ "$answer" = "restore live" ] || { say "not restored"; exit 42; }
 mkdir -p .deploy
 [ -e .deploy/lock ] && { say "a deploy is running. Try again when it has finished"; exit 42; }
@@ -182,12 +196,19 @@ locked=1
 
 mkdir -p backups/pre-restore
 before="backups/pre-restore/$(date -u +%Y%m%dT%H%M%SZ).dump"
-compose exec -T postgres pg_dump -U family_time -d family_time --format=custom > "$before" || { say "could not keep a copy of the live database first, so nothing was restored"; exit 40; }
+compose exec -T postgres pg_dump -U family_time -d family_time --format=custom < /dev/null > "$before" || { say "could not keep a copy of the live database first, so nothing was restored"; exit 40; }
 say "kept the live database as it was in $before"
 ls -1t backups/pre-restore/*.dump 2>/dev/null | tail -n +6 | xargs -r rm -f
 live_stopped=1
-compose stop api worker >/dev/null
-compose exec -T postgres pg_restore -U family_time -d family_time --clean --if-exists --no-owner --exit-on-error --single-transaction < "$dump" || { say "pg_restore failed and changed nothing: it runs as one transaction. The stack starts again now. A copy of the live database is in $before. Paste this output into the build chat"; exit 40; }
+compose stop api worker < /dev/null >/dev/null
+# Into a database of its own first (ADR 0034), checked there, and only then swapped in.
+pg_admin() { compose exec -T postgres psql -U family_time -d postgres -v ON_ERROR_STOP=1 -At -c "$1" < /dev/null; }
+pg_restore_into() { compose exec -T postgres pg_restore -U family_time -d "$1" --no-owner --exit-on-error --single-transaction; }
+restore_into_new "$dump" family_time || { say "pg_restore failed, and the live database was not touched. The stack starts again now. A copy of it is in $before. Paste this output into the build chat"; exit 40; }
+say "restored into a database of its own; checking it before it replaces the live one"
+check_db compose exec -T postgres psql -U family_time -d family_time_restoring || { drop_new family_time; say "FAILED: the restored database is not complete, so the live one was kept as it was"; exit 41; }
+swap_in family_time || { drop_new family_time; say "could not swap the restored database in, so the live one was kept as it was. Paste this output into the build chat"; exit 40; }
+say "the restored database is now the live one"
 restore_volume() {
   local volume=$1 file=$2 service=$3
   [ -f "$files/$file" ] || return 0

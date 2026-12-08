@@ -25,9 +25,9 @@ load_env() {
     echo "practice: deploy/.state/practice.env is missing. Put PRACTICE_ORIGIN=https://practice.example.com in it (your practice hostname), and add deploy/caddy/family-time-practice.caddy to Caddy." >&2
     exit 1
   fi
-  # Only these two settings, checked before the shell reads the file.
-  if grep -Evq '^(#.*|PRACTICE_ORIGIN=https://[a-z0-9.-]+(:[0-9]{1,5})?|PRACTICE_KIOSK_PORT=[0-9]{2,5}|)$' "$env"; then
-    echo "practice: deploy/.state/practice.env may only hold PRACTICE_ORIGIN=https://<hostname> and PRACTICE_KIOSK_PORT=<port>." >&2
+  # Only these settings, checked before the shell reads the file.
+  if grep -Evq '^(#.*|PRACTICE_ORIGIN=https://[a-z0-9.-]+(:[0-9]{1,5})?|PRACTICE_KIOSK_PORT=[0-9]{2,5}|PRACTICE_KIOSK_PUBLIC_URL=http://[A-Za-z0-9.-]+(:[0-9]{2,5})?|)$' "$env"; then
+    echo "practice: deploy/.state/practice.env may only hold PRACTICE_ORIGIN=https://<hostname>, PRACTICE_KIOSK_PORT=<port> and PRACTICE_KIOSK_PUBLIC_URL=http://<the address people open>." >&2
     exit 1
   fi
   grep -q '^PRACTICE_ORIGIN=' "$env" || { echo "practice: deploy/.state/practice.env has no PRACTICE_ORIGIN." >&2; exit 1; }
@@ -75,7 +75,7 @@ case $cmd in
     echo "  $PRACTICE_ORIGIN/practice/enter?key=$key"
     echo
     echo "For a child, open the practice kiosk on the home Wi-Fi:"
-    echo "  http://$LAN_IP:${PRACTICE_KIOSK_PORT:-8181}"
+    echo "  ${PRACTICE_KIOSK_PUBLIC_URL:-http://$LAN_IP:${PRACTICE_KIOSK_PORT:-8181}}"
     echo "and pair it with a code from Settings, signed in as Mum."
     echo
     echo "The link works only until this practice ends. ./scripts/ft.sh practice stop ends it now."

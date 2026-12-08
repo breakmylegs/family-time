@@ -17,7 +17,7 @@ chmod +x "$SHIMS"/* 2>/dev/null || true
 passed=0
 failed=0
 cases=0
-sections=" ${*:-backup restore verify measure baseline practice} "
+sections=" ${*:-backup restore restore-live verify measure baseline practice} "
 wants() { [[ "$sections" == *" $1 "* ]]; }
 
 new_case() {
@@ -74,6 +74,14 @@ expect_order() {
   a=$(grep -nE -- "$1" "$C/calls.log" | head -n 1 | cut -d: -f1)
   b=$(grep -nE -- "$2" "$C/calls.log" | head -n 1 | cut -d: -f1)
   [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] || fail_check "expected '$1' before '$2'"
+}
+
+# The last call matching $2 comes after the first call matching $1 (for a clean-up after a step).
+expect_later() {
+  local a b
+  a=$(grep -nE -- "$1" "$C/calls.log" | head -n 1 | cut -d: -f1)
+  b=$(grep -nE -- "$2" "$C/calls.log" | tail -n 1 | cut -d: -f1)
+  [ -n "$a" ] && [ -n "$b" ] && [ "$b" -gt "$a" ] || fail_check "expected '$2' after '$1'"
 }
 
 end_case() {
@@ -236,6 +244,74 @@ run restore.sh -- --live
 expect_rc 42
 expect_no_call "compose -f deploy/compose.yml stop"
 expect_no_call "--clean"
+end_case
+fi
+
+# ADR 0034: --live into a stack already running, a freshly deployed one included.
+if wants restore-live; then
+echo "verify-ops: restore.sh --live"
+
+new_case "--live --confirm restores into a database of its own, checks it there, then swaps it in"
+run restore.sh SHIM_MIGRATIONS=12 -- --live --confirm "restore live"
+expect_rc 0
+expect_order "exec -T postgres pg_dump -U family_time -d family_time" "stop api worker"
+expect_order "stop api worker" "create database family_time_restoring"
+expect_order "create database family_time_restoring" "pg_restore -U family_time -d family_time_restoring --no-owner --exit-on-error --single-transaction"
+expect_order "pg_restore -U family_time -d family_time_restoring" "psql -U family_time -d family_time_restoring -At -c select count"
+expect_order "psql -U family_time -d family_time_restoring -At -c select count" "alter database family_time rename to family_time_replaced"
+expect_order "alter database family_time rename to family_time_replaced" "alter database family_time_restoring rename to family_time"
+expect_order "alter database family_time_restoring rename to family_time" "drop database family_time_replaced with \(force\)"
+expect_order "drop database family_time_replaced with \(force\)" "compose -f deploy/compose.yml up -d"
+# Never --clean over the live database: it cannot drop pg-boss's partitioned tables.
+expect_no_call "--clean"
+expect_no_call "compose -f deploy/compose.yml exec -T postgres pg_restore -U family_time -d family_time "
+expect_out "the restored database is now the live one"
+expect_out "done. Next: ./scripts/verify.sh"
+end_case
+
+new_case "--live --confirm refuses any other words"
+run restore.sh -- --live --confirm "yes"
+expect_rc 42
+expect_out "not restored"
+expect_no_call "stop api worker"
+expect_no_call "create database"
+end_case
+
+new_case "--live leaves the live database alone when the restore fails, and starts the stack again"
+run restore.sh SHIM_MIGRATIONS=12 SHIM_FAIL=livepgrestore -- --live --confirm "restore live"
+expect_rc 40
+expect_out "the live database was not touched"
+expect_no_call "rename to"
+expect_later "pg_restore -U family_time -d family_time_restoring" "drop database if exists family_time_restoring with \(force\)"
+expect_order "stop api worker" "compose -f deploy/compose.yml up -d"
+end_case
+
+new_case "--live keeps the live database when the restored one fails its check"
+run restore.sh SHIM_MIGRATIONS=12 SHIM_MISSING_LIVE=ledger_entries -- --live --confirm "restore live"
+expect_rc 41
+expect_out "drill passed"
+expect_out "MISSING  ledger_entries"
+expect_out "the live one was kept as it was"
+expect_no_call "rename to"
+expect_later "psql -U family_time -d family_time_restoring" "drop database if exists family_time_restoring with \(force\)"
+end_case
+
+new_case "--live keeps the live database when the swap is refused"
+run restore.sh SHIM_MIGRATIONS=12 SHIM_FAIL=swap -- --live --confirm "restore live"
+expect_rc 40
+expect_out "the live one was kept as it was"
+expect_no_call "drop database family_time_replaced with \(force\)"
+expect_later "rename to family_time_replaced" "drop database if exists family_time_restoring with \(force\)"
+end_case
+
+new_case "an answer piped in is never swallowed by the drill: --live without a terminal still asks for --confirm"
+RC=0
+(cd "$H" && printf 'restore live\nrestore live\nrestore live\n' | env PATH="$SHIMS:$PATH" SHIM_LOG="$C/calls.log" SHIM_MIGRATIONS=12 bash scripts/restore.sh --live > "$C/out.log" 2>&1) || RC=$?
+expect_rc 42
+expect_out "drill passed"
+expect_out "add --confirm"
+expect_no_call "drill read stdin"
+expect_no_call "stop api worker"
 end_case
 
 fi
@@ -497,6 +573,14 @@ grep -q "$key" "$C/calls.log" "$C/calls.log.recorded" && fail_check "the key its
 expect_no_call " up .*(api|worker|postgres|adguard|besu)"
 expect_no_call " (stop|restart|down) "
 expect_no_call "database (if exists )?family_time( |$)"
+end_case
+
+practice_case "shows the practice kiosk's public address when one is set (ADR 0034)"
+printf 'PRACTICE_ORIGIN=https://practice.example\nPRACTICE_KIOSK_PUBLIC_URL=http://192.0.2.21:8181\n' > "$H/deploy/.state/practice.env"
+run ft.sh -- practice start
+expect_rc 0
+expect_out "^  http://192\.0\.2\.21:8181$"
+grep -q "192.0.2.10:8181" "$C/out.log" && fail_check "the publish address was shown"
 end_case
 
 practice_case "lasts the hours asked for, and refuses more than 12"
