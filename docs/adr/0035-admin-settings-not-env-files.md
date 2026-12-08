@@ -67,7 +67,11 @@ These are the LAN address, ports, and which optional containers run (bundled AdG
      - `load_adguard_env` applies them before its own checks, so the bundled AdGuard's fixed address and the certificate's https rule still hold.
      - `practice.sh` applies the practice ones.
    - **No file needed:** with the AdGuard settings in Admin, `adguard.env` is no longer needed, and the same goes for `practice.env`.
-   - **Still to come:** the Blocking password, sealed so only the worker can read it; practice start and stop from Admin; the ledger and the optional services.
+   - **The ledger and the optional services:**
+     - "Where points and pocket money are kept" (Postgres, or Postgres and the Besu ledger) gives the scripts `LEDGER_ADAPTER` and whether Besu's containers run, together, so they never disagree. "Run AI on this server" switches local AI on or off.
+     - `admin_profiles` changes only the profiles Admin set, and leaves any other the files name.
+     - `effective_profiles` is what `update.sh` starts and what the nightly backup reads to know whether to copy the Besu chain. The backup now reads Admin too.
+   - **Still to come:** the Blocking password, sealed so only the worker can read it; practice start and stop from Admin.
 3. **Last:**
    - backups, with the copy carried in the keys snapshot;
    - each server's existing state files moved into the database on its first update;

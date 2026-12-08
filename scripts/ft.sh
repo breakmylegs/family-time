@@ -31,7 +31,8 @@ done
 . scripts/lib/deploy-lib.sh
 # Settings set in the app's Admin (ADR 0035) win over the files, as in update.sh.
 admin_settings_read "$(state_read current)"
-admin_overlay LAN_IP KIOSK_HOST_PORT
+admin_overlay LAN_IP KIOSK_HOST_PORT LEDGER_ADAPTER
+admin_profiles
 ag_rc=0
 load_adguard_env || ag_rc=$?
 if [ "$ag_rc" = 1 ]; then

@@ -108,7 +108,7 @@ load_adguard_env() {
 # Read once through the deployed image's CLI, checked line by line against the same shapes the state
 # files must have, then kept in FT_ADMIN_ENV (exported, so ft.sh's practice.sh sees it too). They are
 # laid over the files' values, so Admin wins and the files are only the fallback. Never written to disk.
-ADMIN_LINE='^(LAN_IP=[0-9]{1,3}(\.[0-9]{1,3}){3}|KIOSK_HOST_PORT=[0-9]{4,5}|ADGUARD_MODE=(external|bundled)|ADGUARD_URL=https?://[A-Za-z0-9.-]+(:[0-9]{2,5})?|ADGUARD_USER=[A-Za-z0-9._-]{1,64}|ADGUARD_CA=[01]|ADGUARD_ALLOW_UNTESTED=[01]|PRACTICE_ORIGIN=https://[a-z0-9.-]+(:[0-9]{1,5})?|PRACTICE_KIOSK_PORT=[0-9]{4,5}|PRACTICE_KIOSK_PUBLIC_URL=http://[A-Za-z0-9.-]+(:[0-9]{2,5})?)$'
+ADMIN_LINE='^(LAN_IP=[0-9]{1,3}(\.[0-9]{1,3}){3}|KIOSK_HOST_PORT=[0-9]{4,5}|ADGUARD_MODE=(external|bundled)|ADGUARD_URL=https?://[A-Za-z0-9.-]+(:[0-9]{2,5})?|ADGUARD_USER=[A-Za-z0-9._-]{1,64}|ADGUARD_CA=[01]|ADGUARD_ALLOW_UNTESTED=[01]|PRACTICE_ORIGIN=https://[a-z0-9.-]+(:[0-9]{1,5})?|PRACTICE_KIOSK_PORT=[0-9]{4,5}|PRACTICE_KIOSK_PUBLIC_URL=http://[A-Za-z0-9.-]+(:[0-9]{2,5})?|LEDGER_ADAPTER=(postgres|besu)|FT_PROFILE_BESU=[01]|FT_PROFILE_AI=[01])$'
 
 # admin_settings_read TAG: what Admin holds, through TAG's image, while Postgres runs. Nothing, and no
 # error, before there is a household, Postgres or an image that knows the command.
@@ -142,6 +142,33 @@ admin_overlay() {
     done <<< "${FT_ADMIN_ENV:-}"
   done
   return 0
+}
+
+# admin_profiles: the optional services Admin switched on or off (the Besu ledger, local AI), in
+# COMPOSE_PROFILES. Only the profiles Admin set are changed; any other the files name stays.
+admin_profiles() {
+  local p=",${COMPOSE_PROFILES:-}," pair var profile line on
+  for pair in FT_PROFILE_BESU:ledger-besu FT_PROFILE_AI:ai-local; do
+    var=${pair%%:*} profile=${pair#*:}
+    admin_has "$var" || continue
+    on=""
+    while IFS= read -r line; do [ "${line%%=*}" = "$var" ] && on=${line#*=}; done <<< "${FT_ADMIN_ENV:-}"
+    p=${p//,$profile,/,}
+    [ "$on" = 1 ] && p="$p$profile,"
+  done
+  p=${p#,}
+  p=${p%,}
+  COMPOSE_PROFILES=$p
+  export COMPOSE_PROFILES
+}
+
+# effective_profiles: the profiles in force, those in deploy/.state/ledger.env with Admin's laid over.
+effective_profiles() {
+  (
+    COMPOSE_PROFILES=$(sed -n 's/^COMPOSE_PROFILES=//p' deploy/.state/ledger.env 2>/dev/null | tail -n 1)
+    admin_profiles
+    printf '%s' "$COMPOSE_PROFILES"
+  )
 }
 
 # adguard_verdict VERSION ALLOW_UNTESTED: "ok", "warn MESSAGE" or "refuse MESSAGE", by the same rules
@@ -232,7 +259,8 @@ compose() {
       set +a
     done
     # What the owner set in Admin wins over the files (ADR 0035).
-    admin_overlay LAN_IP KIOSK_HOST_PORT
+    admin_overlay LAN_IP KIOSK_HOST_PORT LEDGER_ADAPTER
+    admin_profiles
     local rc=0
     load_adguard_env || rc=$?
     [ "$rc" = 1 ] && { echo "Family time doesn't know which AdGuard Home to use yet: set it in Admin, under Blocking, or run ./scripts/init.sh (docs/setup/network.md)." >&2; exit 1; }

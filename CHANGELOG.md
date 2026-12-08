@@ -4,7 +4,7 @@ Release notes the app shows on its System page (from Phase 8). One plain line pe
 
 ## 0.15.1
 
-- A new Admin area, under Settings, for the settings Family time runs with, each with a note on what it does and when a change takes effect. It covers the log level, the server's address and kiosk ports, which AdGuard Home to use and how to reach it, and the practice family's addresses. Settings needed at start-up apply when you next run `./scripts/update.sh`, and Admin's values win over the old files on the server.
+- A new Admin area, under Settings, for the settings Family time runs with, each with a note on what it does and when a change takes effect. It covers the log level, the server's address and kiosk ports, which AdGuard Home to use and how to reach it, where points and pocket money are kept, whether AI runs on the server, and the practice family's addresses. Settings needed at start-up apply when you next run `./scripts/update.sh`, and Admin's values win over the old files on the server.
 
 - Restoring a backup onto a new server now works straight after the first update, as the setup guide describes. If the restore can't finish, your live data is left exactly as it was. `--confirm "restore live"` lets a script run it without a terminal.
 - If your tablet reaches the kiosk through another address, set `KIOSK_PUBLIC_URL`, and Settings shows that address with the pairing code.

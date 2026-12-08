@@ -66,6 +66,8 @@ load_backup_env || exit 10
 IMAGE_TAG=$(state_read current)
 export IMAGE_TAG
 [ -n "$IMAGE_TAG" ] || { say "nothing is deployed yet. Run ./scripts/update.sh first"; exit 10; }
+# Settings set in Admin (ADR 0035): whether the Besu ledger runs, for one.
+admin_settings_read "$IMAGE_TAG"
 
 # 1 lock: never during a deploy, never two at once.
 mkdir -p .deploy
@@ -113,7 +115,7 @@ else
   # clients and rules block) is rebuilt from the database within a minute of a restore.
   say "2/5 AdGuard runs elsewhere on the home network: it is backed up wherever it runs, not here"
 fi
-if grep -qsE '^COMPOSE_PROFILES=ledger-besu(,ai-local)?$' deploy/.state/ledger.env; then
+if [[ ",$(effective_profiles)," == *,ledger-besu,* ]]; then
   say "copying the Besu chain (Besu stops for a moment)"
   compose stop besu >/dev/null || fail 31 "could not stop Besu for the copy"
   besu_stopped=1

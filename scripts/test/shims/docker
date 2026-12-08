@@ -20,7 +20,7 @@ case "$args" in
   *"/cli.js deploy-settings "*) [ -n "${SHIM_ADMIN_ENV:-}" ] && printf '%s\n' "$SHIM_ADMIN_ENV"; exit 0 ;;
 esac
 # What Compose would publish the kiosk on, each time the app is started, for the Admin cases.
-[[ "$args" == *" up -d api worker "* ]] && echo "LAN_IP=${LAN_IP:-} KIOSK_HOST_PORT=${KIOSK_HOST_PORT:-}" >> "$SHIM_LOG.env"
+[[ "$args" == *" up -d api worker "* ]] && echo "LAN_IP=${LAN_IP:-} KIOSK_HOST_PORT=${KIOSK_HOST_PORT:-} COMPOSE_PROFILES=${COMPOSE_PROFILES:-} LEDGER_ADAPTER=${LEDGER_ADAPTER:-}" >> "$SHIM_LOG.env"
 case "$args" in
   " compose version ") exit 0 ;;
   *" network inspect "*) fails nonet && exit 1; exit 0 ;;

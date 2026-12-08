@@ -34,7 +34,7 @@ describe('Admin settings', () => {
     const res = await h.app.inject({ method: 'GET', url: '/api/admin/settings', headers: owner });
     expect(res.statusCode).toBe(200);
     const view = AdminSettingsView.parse(res.json());
-    expect(view.sections.map((s) => s.id)).toEqual(['system', 'network', 'blocking', 'practice', 'kiosks']);
+    expect(view.sections.map((s) => s.id)).toEqual(['system', 'network', 'blocking', 'ledger', 'ai', 'practice', 'kiosks']);
     const all = view.sections.flatMap((s) => s.settings);
     // From the server's old setting until set here; otherwise the default.
     expect(all.find((s) => s.key === 'log_level')).toMatchObject({ value: 'warn', source: 'server', applies: 'now' });
@@ -162,6 +162,17 @@ describe('what update.sh, ft.sh and Docker need (deploy-settings)', () => {
       'PRACTICE_ORIGIN=https://practice.example.com',
       'PRACTICE_KIOSK_PUBLIC_URL=http://192.0.2.21:8181',
     ]);
+  });
+
+  it('gives the ledger and whether Besu runs together, and local AI as its profile', async () => {
+    const { h, householdId } = await setUp();
+    const now = new Date();
+    await setAdminValue(h.handle.db, householdId, 'ledger_adapter', 'besu', now);
+    await setAdminValue(h.handle.db, householdId, 'local_ai', '0', now);
+    expect(await deploySettings(h.handle.db, householdId)).toEqual(['LEDGER_ADAPTER=besu', 'FT_PROFILE_BESU=1', 'FT_PROFILE_AI=0']);
+    await setAdminValue(h.handle.db, householdId, 'ledger_adapter', 'postgres', now);
+    expect(await deploySettings(h.handle.db, householdId)).toEqual(['LEDGER_ADAPTER=postgres', 'FT_PROFILE_BESU=0', 'FT_PROFILE_AI=0']);
+    expect(await setAdminValue(h.handle.db, householdId, 'ledger_adapter', 'chain', now)).toMatchObject({ ok: false });
   });
 
   it('checks each before saving, so nothing reaches the scripts that is not in its shape', async () => {

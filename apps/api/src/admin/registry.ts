@@ -54,6 +54,8 @@ export interface SettingDef {
    * runs (ADR 0035). `deploy-settings` prints these, and the scripts check each again.
    */
   deployVar?: string;
+  /** For a setting that stands for more than one variable: the lines it gives, from its value. */
+  deployLines?: (value: string) => string[];
 }
 
 const Ipv4 = z
@@ -218,6 +220,35 @@ export const SETTINGS: SettingDef[] = [
     deployVar: 'ADGUARD_ALLOW_UNTESTED',
   },
   {
+    key: 'ledger_adapter',
+    section: 'ledger',
+    label: 'Where points and pocket money are kept',
+    help: "Family time's own database, or a copy on the Besu ledger as well, which no one can quietly change afterwards. Moving to Besu needs its keys first: see docs/setup/besu.md, then ./scripts/ft.sh ledger-deploy after the update.",
+    input: 'choice',
+    choices: [
+      { value: 'postgres', label: "Family time's database" },
+      { value: 'besu', label: 'The database, and the Besu ledger' },
+    ],
+    applies: 'next-update',
+    schema: z.enum(['postgres', 'besu'], { message: 'Pick one of the choices in the list.' }),
+    fromServer: (env) => (env.LEDGER_ADAPTER === 'besu' || env.LEDGER_ADAPTER === 'postgres' ? env.LEDGER_ADAPTER : undefined),
+    fallback: 'postgres',
+    // The ledger and whether Besu's containers run, together, so they never disagree.
+    deployLines: (v) => [`LEDGER_ADAPTER=${v}`, `FT_PROFILE_BESU=${v === 'besu' ? 1 : 0}`],
+  },
+  {
+    key: 'local_ai',
+    section: 'ai',
+    label: 'Run AI on this server',
+    help: 'Yes runs Ollama here, so suggestions never leave the house. It needs a few GB of memory. Then download a model with ./scripts/ft.sh ollama-pull llama3.2.',
+    input: 'choice',
+    choices: YES_NO,
+    applies: 'next-update',
+    schema: YesNo,
+    fallback: '0',
+    deployLines: (v) => [`FT_PROFILE_AI=${v}`],
+  },
+  {
     key: 'practice_origin',
     section: 'practice',
     label: "The practice family's web address",
@@ -267,9 +298,11 @@ export const SETTINGS: SettingDef[] = [
 export async function deploySettings(db: Db, householdId: string): Promise<string[]> {
   const lines: string[] = [];
   for (const def of SETTINGS) {
-    if (!def.deployVar || def.secret) continue;
+    if ((!def.deployVar && !def.deployLines) || def.secret) continue;
     const v = await adminValue(db, householdId, def.key, {});
-    if (v.source === 'admin' && v.value !== null) lines.push(`${def.deployVar}=${String(v.value)}`);
+    if (v.source !== 'admin' || v.value === null) continue;
+    if (def.deployLines) lines.push(...def.deployLines(String(v.value)));
+    else lines.push(`${def.deployVar}=${String(v.value)}`);
   }
   return lines;
 }

@@ -359,7 +359,7 @@ KIOSK_HOST_PORT=8280"
   expect_out "settings from Admin: ADGUARD_URL LAN_IP KIOSK_HOST_PORT"
   expect_call "curl .*http://192.0.2.54:3000/control/status \[login-on-stdin\]"
   expect_no_call "curl .*http://192.0.2.53:3000"
-  grep -q "^LAN_IP=198.51.100.7 KIOSK_HOST_PORT=8280$" "$C/calls.log.env" 2>/dev/null || fail_check "the app was not started with Admin's address: $(cat "$C/calls.log.env" 2>/dev/null)"
+  grep -q "^LAN_IP=198.51.100.7 KIOSK_HOST_PORT=8280 " "$C/calls.log.env" 2>/dev/null || fail_check "the app was not started with Admin's address: $(cat "$C/calls.log.env" 2>/dev/null)"
   end_case
 }
 
@@ -372,6 +372,22 @@ case_41() {
   expect_out "Admin setting ADGUARD_URL is not in the expected form"
   expect_call "curl .*http://192.0.2.53:3000/control/status"
   expect_no_call "192.0.2.54"
+  end_case
+}
+
+case_42() {
+  new_case "the ledger and optional services from Admin: Besu switched on starts it, local AI switched off does not start it"
+  old=$(head12 "$H"); set_deployed "$old"
+  printf 'LEDGER_ADAPTER=postgres\nCOMPOSE_PROFILES=ai-local\n' > "$H/deploy/.state/ledger.env"
+  push_commit
+  run_update SHIM_PG_RUNNING=1 "SHIM_ADMIN_ENV=LEDGER_ADAPTER=besu
+FT_PROFILE_BESU=1
+FT_PROFILE_AI=0"
+  expect_rc 0
+  expect_call "up -d besu"
+  expect_no_call "up -d .*ollama"
+  grep -q "COMPOSE_PROFILES=ledger-besu" "$C/calls.log.env" 2>/dev/null || fail_check "the app was not started with Admin's profiles: $(cat "$C/calls.log.env" 2>/dev/null)"
+  grep -q "LEDGER_ADAPTER=besu" "$C/calls.log.env" 2>/dev/null || fail_check "the app was not started with Admin's ledger: $(cat "$C/calls.log.env" 2>/dev/null)"
   end_case
 }
 
@@ -622,7 +638,7 @@ case_34() {
   end_case
 }
 
-ALL_CASES=$(seq 1 41)
+ALL_CASES=$(seq 1 42)
 # FT_CASES="6 7 8" runs only those cases. On the Windows laptop a full run can exhaust the process
 # table, so run it there in batches; on Linux run all of them.
 SELECTED=${FT_CASES:-$ALL_CASES}

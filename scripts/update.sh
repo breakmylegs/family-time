@@ -319,7 +319,8 @@ start_and_wait() {
       run_logged docker rm -f $old || return 1
     fi
   fi
-  profiles=$(sed -n 's/^COMPOSE_PROFILES=//p' deploy/.state/ledger.env 2>/dev/null | tail -n 1)
+  # The optional services in force: the files', with Admin's choices laid over (ADR 0035).
+  profiles=$(effective_profiles)
   [[ ",$profiles," == *,ledger-besu,* ]] && others+=(besu)
   [[ ",$profiles," == *,ai-local,* ]] && others+=(ollama)
   # Never a bare `up -d`, which would start every service.
