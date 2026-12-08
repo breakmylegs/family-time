@@ -12,6 +12,7 @@ import type { RateLimiter } from './auth/ratelimit.js';
 import { readiness } from './health.js';
 import { HEALTH_PATHS, loggerOptions, logPath } from './logging.js';
 import type { FetchClientMetadata } from './mcp/oauth.js';
+import { adminRoutes } from './routes/admin.js';
 import { aiRoutes } from './routes/ai.js';
 import { authRoutes } from './routes/auth.js';
 import { Changes, eventRoutes } from './events.js';
@@ -60,6 +61,10 @@ export interface ServerDeps {
   aiModel?: (provider: ProviderId, name: string) => Promise<LanguageModel>;
   readWeather?: (server: WeatherServer) => Promise<string | null>;
   fetchClientMetadata?: FetchClientMetadata;
+  /** Told when an Admin setting that applies at once changes (ADR 0035): the log level, for one. */
+  onAdminChange?: (key: string, value: unknown) => void;
+  /** Tests: the environment the Admin settings fall back to. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
@@ -154,7 +159,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     notifyChange: deps.notifyChange ?? (async () => undefined),
     ...(deps.ledgerAdapter ? { ledgerAdapter: deps.ledgerAdapter } : {}),
   });
-  await kioskRoutes(app, { db: deps.db, now, ...(deps.kioskUrl ? { kioskUrl: deps.kioskUrl } : {}) });
+  await kioskRoutes(app, { db: deps.db, now, ...(deps.kioskUrl ? { kioskUrl: deps.kioskUrl } : {}), ...(deps.env ? { env: deps.env } : {}) });
   await familyRoutes(app, { db: deps.db, now, changes, notifyChange: deps.notifyChange ?? (async () => undefined) });
   await setupRoutes(app, { db: deps.db, now, changes, notifyChange: deps.notifyChange ?? (async () => undefined) });
   await aiRoutes(app, {
@@ -168,6 +173,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
   await mcpRoutes(app, { db: deps.db, ledger, now, changes, version: deps.build.commit, ...(deps.fetchClientMetadata ? { fetchClientMetadata: deps.fetchClientMetadata } : {}) });
   await systemRoutes(app, { db: deps.db, build: deps.build, now, ledgerAdapter: deps.ledgerAdapter ?? 'postgres', adguardSetUp: Boolean(deps.readQuerylog) });
+  await adminRoutes(app, { db: deps.db, now, ...(deps.onAdminChange ? { onChange: deps.onAdminChange } : {}), ...(deps.env ? { env: deps.env } : {}) });
   await pushRoutes(app, { db: deps.db, now, ...(deps.vapidPublicKey ? { vapidPublicKey: deps.vapidPublicKey } : {}) });
   if (deps.staticDir) registerStatic(app, deps.staticDir);
 

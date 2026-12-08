@@ -49,6 +49,8 @@ export interface KioskServerDeps {
   limiter?: RateLimiter;
   /** Host headers this listener answers to (`192.168.1.10:8180`), against DNS rebinding. Unset: any. */
   allowedHosts?: string[];
+  /** More Host headers, read as it runs: the address tablets open, from Admin (ADR 0035). */
+  extraHosts?: () => Promise<string[]>;
 }
 
 const Child = z.object({ child: z.uuid() });
@@ -58,6 +60,26 @@ const SlotQuery = z.object({ kind: z.enum(['service', 'group']), id: z.uuid(), m
 export async function buildKioskServer(deps: KioskServerDeps): Promise<FastifyInstance> {
   const now = deps.now ?? (() => new Date());
   const limiter = deps.limiter ?? new RateLimiter();
+  // The Admin address is read at most every 15 seconds, so a change applies almost at once.
+  // One read at a time, shared by every request waiting on it.
+  let extra: { hosts: string[]; at: number } | undefined;
+  let reading: Promise<string[]> | undefined;
+  const hostAllowed = async (host: string) => {
+    if (deps.allowedHosts!.includes(host)) return true;
+    if (!deps.extraHosts) return false;
+    if (!extra || Date.now() - extra.at > 15_000) {
+      reading ??= deps
+        .extraHosts()
+        .catch(() => [])
+        .then((hosts) => {
+          extra = { hosts, at: Date.now() };
+          reading = undefined;
+          return hosts;
+        });
+      return (await reading).includes(host);
+    }
+    return extra.hosts.includes(host);
+  };
   const tickets = new Tickets();
   const app = Fastify({
     logger: loggerOptions('kiosk', deps.logLevel ?? 'info', deps.logStream),
@@ -93,7 +115,7 @@ export async function buildKioskServer(deps: KioskServerDeps): Promise<FastifyIn
 
   // Default deny for the API: a route under /api without `kiosk: 'public'` needs a paired kiosk.
   app.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
-    if (deps.allowedHosts && !deps.allowedHosts.includes(String(request.headers.host ?? ''))) return reply.code(421).send({ error: 'wrong_host' });
+    if (deps.allowedHosts && !(await hostAllowed(String(request.headers.host ?? '')))) return reply.code(421).send({ error: 'wrong_host' });
     const url = request.routeOptions.url;
     // Nothing to write to at an unknown path: refused before any body is read.
     if (!url && request.method !== 'GET' && request.method !== 'HEAD') return reply.code(404).send({ error: 'not_found' });

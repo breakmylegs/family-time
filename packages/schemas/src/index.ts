@@ -8,3 +8,4 @@ export * from './system.js';
 export * from './family.js';
 export * from './setup.js';
 export * from './extras.js';
+export * from './admin.js';

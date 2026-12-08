@@ -41,6 +41,9 @@ export async function harness(
     readWeather?: ServerDeps['readWeather'];
     fetchClientMetadata?: ServerDeps['fetchClientMetadata'];
     oidc?: ServerDeps['oidc'];
+    env?: NodeJS.ProcessEnv;
+    onAdminChange?: ServerDeps['onAdminChange'];
+    kioskUrl?: string;
   } = {},
 ): Promise<Harness> {
   const handle = await testDb({ migrated: options.migrated ?? true });
@@ -61,6 +64,9 @@ export async function harness(
     ...(options.readWeather ? { readWeather: options.readWeather } : {}),
     ...(options.fetchClientMetadata ? { fetchClientMetadata: options.fetchClientMetadata } : {}),
     ...(options.oidc ? { oidc: options.oidc } : {}),
+    ...(options.env ? { env: options.env } : {}),
+    ...(options.onAdminChange ? { onAdminChange: options.onAdminChange } : {}),
+    ...(options.kioskUrl ? { kioskUrl: options.kioskUrl } : {}),
   });
   return {
     app,

@@ -5,6 +5,7 @@ import { KioskPairingRequest, KioskPinRequest, KioskWordsRequest, type KioskPair
 import { and, asc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { adminValue } from '../admin/registry.js';
 import { audit } from '../audit.js';
 import { createPairing, listKiosks, photoFor, removeKiosk } from '../kiosk/commands.js';
 import { setKioskPin } from '../kiosk/pin.js';
@@ -16,9 +17,16 @@ export interface KioskRouteDeps {
   now: () => Date;
   /** Where the kiosk lives on the LAN, shown with the code: `http://192.168.1.10:8180`. */
   kioskUrl?: string;
+  /** Tests: the environment the Admin settings fall back to. */
+  env?: NodeJS.ProcessEnv;
 }
 
 const Id = z.object({ id: z.uuid() });
+
+async function shownKioskUrl(db: Db, householdId: string, deps: KioskRouteDeps): Promise<string | null> {
+  const open = await adminValue(db, householdId, 'kiosk_public_url', deps.env);
+  return typeof open.value === 'string' && open.value ? open.value : (deps.kioskUrl ?? null);
+}
 
 export async function kioskRoutes(app: FastifyInstance, deps: KioskRouteDeps): Promise<void> {
   const { db, now } = deps;
@@ -67,7 +75,8 @@ export async function kioskRoutes(app: FastifyInstance, deps: KioskRouteDeps): P
       code,
       expires: expiresAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' }),
       label: body.label,
-      kioskUrl: deps.kioskUrl ?? null,
+      // The address tablets open, from Admin (ADR 0035), or where the kiosk is published.
+      kioskUrl: await shownKioskUrl(db, person.householdId, deps),
     };
     return reply.code(201).send(out);
   });

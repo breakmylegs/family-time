@@ -112,6 +112,20 @@ export function Settings({ me, kids, onSignedOut }: { me: Me; kids: ChildSummary
             </button>
           ) : null}
           {me.capabilities.includes('system.manage') ? (
+            <button type="button" className="row" onClick={() => navigate('/admin')}>
+              <span className="row-icon">
+                <Icon name="sliders" />
+              </span>
+              <span className="row-text">
+                Admin
+                <small>Addresses, tablets and how the server runs</small>
+              </span>
+              <span className="row-end">
+                <Icon name="right" />
+              </span>
+            </button>
+          ) : null}
+          {me.capabilities.includes('system.manage') ? (
             <button type="button" className="row" onClick={() => navigate('/system')}>
               <span className="row-icon">
                 <Icon name="sliders" />

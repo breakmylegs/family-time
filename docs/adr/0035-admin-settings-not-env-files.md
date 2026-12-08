@@ -1,0 +1,75 @@
+# ADR 0035: Settings live in Admin, not in files on the server
+
+Status: proposed, 8 December 2026. Part 1 of 3 built.
+
+## Context
+
+The owner wants no settings in env files. Everything Family time runs with should be set in the app, in a rich but well structured Admin area. Until now the settings lived in a mix of places:
+- the state files in `deploy/.state/`: network, AdGuard, ledger, practice and backup settings;
+- Compose defaults: `TRUSTED_PROXY_HOPS`, `LOG_LEVEL`;
+- the settings table, for a few things only.
+
+This decision changes parts of earlier ones:
+- **ADR 0022:** where the worker gets AdGuard's address and user. The password stays out of the api's hands, as before.
+- **ADR 0005:** which secrets are files.
+- **ADR 0034:** the kiosk addresses, which it put in state files.
+
+## Decision
+
+### What moves to Admin
+
+Everything the owner chooses moves to Admin, in sections:
+- **System:** log level, maintenance;
+- **Network and addresses:** proxies in front, the site's address;
+- **Blocking:** which AdGuard, its address and user, certificate trust, untested versions. The password is sealed so only the worker can read it.
+- **Sign-in:** the OpenID Connect client and its secret;
+- **Ledger:** Postgres or Besu;
+- **AI and connected apps;**
+- **Backups:** the two repositories, last night's result;
+- **Practice family:** its hostname and kiosk address, start and stop;
+- **Kiosks:** the address tablets open, the port.
+
+### How each setting is declared and stored
+
+- **The registry.** Each setting is declared once, in `apps/api/src/admin/registry.ts`, with:
+  - its section, label and help text;
+  - a check on its value;
+  - when a change takes effect: "now", or "at the next update" for anything read at start-up or by Docker.
+- **Storage.** Values live in the settings table under `admin.<key>`. Only the owner (`system.manage`) may read or change them, and every change goes in the audit log with its value before and after.
+- **No break on update.** Until the owner saves a setting, the value the server was started with still counts. Admin shows it as "From the server's old settings file", so an update changes nothing by itself.
+
+### What Docker needs before the app starts
+
+These are the LAN address, ports, and which optional containers run (bundled AdGuard, Besu, local AI).
+- **Edited in Admin, applied at the next update.** `update.sh` reads them from the database through the image's CLI and hands them to Docker in its environment. No file sits in between.
+- **The app never gets Docker access.** The api faces the internet, so it never starts containers itself.
+
+### What stays a file, and why
+
+- **Secrets `init.sh` generates:** the database password, the master key, the Besu node key, the ledger signer key and the push keys. The app needs the database password before it can read any setting. The rest are keys, not choices, so nobody should type them in. They stay files (ADR 0005).
+- **`deploy/.state/image.env`:** it records what is deployed, and is not a setting.
+- **Backup locations:** they move to Admin, but a new server has no database yet. So each night's keys snapshot carries a copy, and `restore.sh --keys` can still find everything on a bare server.
+
+## Delivery
+
+1. **Built:**
+   - the registry and the owner-only routes (`GET /api/admin/settings`, `PUT /api/admin/settings/:key`);
+   - the Admin screen (Settings, Admin), drawn from the registry;
+   - the first settings: the log level (applies now, to both listeners), the address tablets open (applies now: shown with pairing codes and accepted by the kiosk within 15 seconds), and proxies in front (applies at the next update).
+2. **Next:**
+   - AdGuard, with the sealed password;
+   - practice, with start and stop in Admin;
+   - what Docker needs, read by `update.sh` from the database;
+   - the ledger and the optional services.
+3. **Last:**
+   - backups, with the copy carried in the keys snapshot;
+   - each server's existing state files moved into the database on its first update;
+   - the files removed.
+
+## Consequences
+
+- **Admin is where an owner looks for any setting,** and the docs point there instead of at files.
+- **A setting read at start-up only takes effect at the next update.** Admin says so beside it.
+- **Tests:**
+  - `apps/api/test/admin.test.ts` covers the sections, the checks, where each value comes from, the audit, the owner-only access and CSRF.
+  - It also covers the kiosk address shown with pairing codes, and accepted as a Host.

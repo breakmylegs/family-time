@@ -4,6 +4,8 @@ Release notes the app shows on its System page (from Phase 8). One plain line pe
 
 ## 0.15.1
 
+- A new Admin area, under Settings, for the settings Family time runs with, each with a note on what it does and when a change takes effect. So far it has the log level, the kiosk address tablets open, and how many proxies sit in front. More settings will move here from files on the server.
+
 - Restoring a backup onto a new server now works straight after the first update, as the setup guide describes. If the restore can't finish, your live data is left exactly as it was. `--confirm "restore live"` lets a script run it without a terminal.
 - If your tablet reaches the kiosk through another address, set `KIOSK_PUBLIC_URL`, and Settings shows that address with the pairing code.
 

@@ -12,7 +12,9 @@ import { CHANGE_CHANNEL, vapidFromFile, vapidPublicFromFile } from '@family-time
 import { Oidc } from './auth/oidc.js';
 import { readBuildInfo } from './build.js';
 import { Changes } from './events.js';
+import { adminValue } from './admin/registry.js';
 import { kioskAddresses } from './kiosk/address.js';
+import { theHousehold } from './settings.js';
 import { buildKioskServer } from './kiosk/server.js';
 import { buildServer } from './server.js';
 
@@ -85,6 +87,19 @@ const besu = process.env.LEDGER_ADAPTER === 'besu';
 const ledger = besu ? besuLedger(db) : postgresLedger(db);
 // Where the kiosk is published, and where people open it, when something forwards to it (ADR 0034).
 const kioskAt = kioskAddresses(process.env.KIOSK_LAN_URL, process.env.KIOSK_PUBLIC_URL);
+// Admin settings (ADR 0035), read once at start for what cannot change while running.
+const household = await theHousehold(db);
+const adminAtStart = async (key: string) => (household ? (await adminValue(db, household.id, key)).value : undefined);
+const logLevel = String((await adminAtStart('log_level')) ?? process.env.LOG_LEVEL ?? 'info');
+// adminValue checks the stored value and the environment's (1 to 5); before there is a household,
+// only a plain 1 to 5 from the environment counts, else 1.
+const trustedProxyHops = Number((await adminAtStart('trusted_proxy_hops')) ?? (/^[1-5]$/.test(process.env.TRUSTED_PROXY_HOPS ?? '') ? process.env.TRUSTED_PROXY_HOPS : 1));
+// The address tablets open, from Admin, which the kiosk answers to as well (it may change while running).
+const openKioskHosts = async () => {
+  const h = await theHousehold(db);
+  const v = h ? (await adminValue(db, h.id, 'kiosk_public_url')).value : null;
+  return typeof v === 'string' && v ? [new URL(v).host] : [];
+};
 const app = await buildServer({
   db,
   ...(kioskAt.shown ? { kioskUrl: kioskAt.shown } : {}),
@@ -93,8 +108,14 @@ const app = await buildServer({
   changes,
   ...(vapidPublicKey ? { vapidPublicKey } : {}),
   build,
-  logLevel: process.env.LOG_LEVEL ?? 'info',
-  trustedProxyHops: Number(process.env.TRUSTED_PROXY_HOPS ?? 1),
+  logLevel,
+  trustedProxyHops,
+  onAdminChange: (key, value) => {
+    if (key === 'log_level' && typeof value === 'string') {
+      app.log.level = value;
+      kiosk.log.level = value;
+    }
+  },
   notifyChange,
   ...(adguardInUse ? { readQuerylog: (_limit: number, deviceId?: string) => askWorkerForQueries(deviceId), pingAdguard: () => workerReachedAdguard() } : {}),
   ...(existsSync(join(staticDir, 'index.html')) ? { staticDir } : {}),
@@ -108,8 +129,8 @@ const kiosk = await buildKioskServer({
   db,
   ledger,
   // Both addresses the tablet may come by; the container's own health check uses localhost.
-  ...(kioskAt.allowedHosts ? { allowedHosts: kioskAt.allowedHosts } : {}),
-  logLevel: process.env.LOG_LEVEL ?? 'info',
+  ...(kioskAt.allowedHosts ? { allowedHosts: kioskAt.allowedHosts, extraHosts: openKioskHosts } : {}),
+  logLevel,
   notifyChange,
   changes,
   queueAlert: async (job) => {
