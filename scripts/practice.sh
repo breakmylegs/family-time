@@ -21,8 +21,16 @@ shift || true
 
 load_env() {
   local env=deploy/.state/practice.env
+  # shellcheck source=lib/deploy-lib.sh
+  . scripts/lib/deploy-lib.sh
+  # Set in Admin (ADR 0035), ft.sh passes them on in FT_ADMIN_ENV, and the file is not needed.
+  if [ ! -s "$env" ] && admin_has PRACTICE_ORIGIN; then
+    admin_overlay PRACTICE_ORIGIN PRACTICE_KIOSK_PORT PRACTICE_KIOSK_PUBLIC_URL
+    : "${LAN_IP:?LAN_IP comes from Admin, under Network and addresses}"
+    return 0
+  fi
   if [ ! -s "$env" ]; then
-    echo "practice: deploy/.state/practice.env is missing. Put PRACTICE_ORIGIN=https://practice.example.com in it (your practice hostname), and add deploy/caddy/family-time-practice.caddy to Caddy." >&2
+    echo "practice: Family time doesn't know the practice family's web address yet. Set it in Admin, under Practice family, and add deploy/caddy/family-time-practice.caddy to Caddy." >&2
     exit 1
   fi
   # Only these settings, checked before the shell reads the file.
@@ -35,7 +43,8 @@ load_env() {
   # shellcheck source=/dev/null
   . "$env"
   set +a
-  : "${LAN_IP:?LAN_IP comes from deploy/.state/network.env}"
+  admin_overlay PRACTICE_ORIGIN PRACTICE_KIOSK_PORT PRACTICE_KIOSK_PUBLIC_URL
+  : "${LAN_IP:?LAN_IP comes from Admin, under Network and addresses}"
 }
 
 drop_db() { sql "drop database if exists $DB with (force)" > /dev/null; }

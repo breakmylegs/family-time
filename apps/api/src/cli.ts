@@ -4,7 +4,9 @@ import { connectionConfig, readSecret, recordBackup, schema, setMaintenance, typ
 import type { ChildStatus } from '@family-time/schemas';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
+import { deploySettings } from './admin/registry.js';
 import { audit } from './audit.js';
+import { theHousehold } from './settings.js';
 import { CliError, ownerInvite, recoveryLink } from './cli/commands.js';
 import { addChild, addDevice, adguardSetup, allowanceFor, control, ledgerVerify, pilotPhase, resolveTarget, setChildPronouns, setupDefaults, status, syncServices } from './cli/control.js';
 import { removeChild } from './cli/children.js';
@@ -297,6 +299,13 @@ async function run(db: Db, command: string, args: ReturnType<typeof flags>): Pro
           off: switches.has('off'),
         }),
       );
+      return 0;
+    }
+    case 'deploy-settings': {
+      // For update.sh, ft.sh and practice.sh (ADR 0035): what Docker needs, as set in Admin. Nothing
+      // before there is a household. Only NAME=value lines on standard output.
+      const household = await theHousehold(db);
+      if (household) for (const line of await deploySettings(db, household.id)) console.log(line);
       return 0;
     }
     default:

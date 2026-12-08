@@ -17,6 +17,8 @@ if [[ "$args" == *" -p family-time-restore "* ]] && IFS= read -r -t 1 stdin_line
 fi
 
 case "$args" in
+  # Settings set in Admin (ADR 0035), as the image's CLI prints them: $SHIM_ADMIN_ENV, one per line.
+  *"/cli.js deploy-settings "*) [ -n "${SHIM_ADMIN_ENV:-}" ] && printf '%s\n' "$SHIM_ADMIN_ENV"; exit 0 ;;
   # restore.sh --live (ADR 0034): the restore into a database of its own (`livepgrestore` fails it).
   *" exec -T postgres pg_restore -U family_time -d family_time_restoring "*) cat > /dev/null; fails livepgrestore && exit 1; exit 0 ;;
   # scripts/measure.sh. $SHIM_BLOCK is the chain's height, $SHIM_CHAIN_BYTES its folder's size.

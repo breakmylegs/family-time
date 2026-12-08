@@ -583,6 +583,35 @@ expect_out "^  http://192\.0\.2\.21:8181$"
 grep -q "192.0.2.10:8181" "$C/out.log" && fail_check "the publish address was shown"
 end_case
 
+# ADR 0035: settings set in Admin, read through the image's CLI, win over the files.
+practice_case "takes the practice address from Admin, with no practice.env at all"
+rm "$H/deploy/.state/practice.env"
+run ft.sh "SHIM_ADMIN_ENV=PRACTICE_ORIGIN=https://practice.admin.example
+PRACTICE_KIOSK_PUBLIC_URL=http://192.0.2.22:8181" -- practice start
+expect_rc 0
+expect_call "cli.js deploy-settings"
+expect_out "^  https://practice\.admin\.example/practice/enter\?key="
+expect_out "^  http://192\.0\.2\.22:8181$"
+expect_recorded "PRACTICE_ORIGIN=https://practice\.admin\.example$"
+end_case
+
+practice_case "prefers Admin's practice address to the file's"
+run ft.sh "SHIM_ADMIN_ENV=PRACTICE_ORIGIN=https://practice.admin.example" -- practice start
+expect_rc 0
+expect_out "^  https://practice\.admin\.example/practice/enter"
+grep -q "https://practice.example/" "$C/out.log" && fail_check "the file's address was used"
+end_case
+
+practice_case "never uses an Admin line that is not in its expected form, and does not print its value"
+run ft.sh "SHIM_ADMIN_ENV=PRACTICE_ORIGIN=https://evil.example/\$(id)
+LAN_IP=192.0.2.10;reboot" -- practice start
+expect_rc 0
+expect_out "Admin setting PRACTICE_ORIGIN is not in the expected form"
+expect_out "Admin setting LAN_IP is not in the expected form"
+grep -q 'evil\|reboot' "$C/out.log" && fail_check "a refused value was printed"
+expect_out "^  https://practice\.example/practice/enter"
+end_case
+
 practice_case "lasts the hours asked for, and refuses more than 12"
 run ft.sh -- practice start --hours 13
 expect_rc 2
@@ -604,7 +633,7 @@ practice_case "needs the practice hostname first"
 rm "$H/deploy/.state/practice.env"
 run ft.sh -- practice start
 expect_rc 1
-expect_out "practice\.env is missing"
+expect_out "doesn.t know the practice family.s web address yet"
 expect_no_call "create database"
 end_case
 

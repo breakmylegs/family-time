@@ -49,7 +49,29 @@ export interface SettingDef {
    * or written to the audit log, only whether one is set, and it never comes from the environment.
    */
   secret?: boolean;
+  /**
+   * The deployment variable it stands for, when update.sh, ft.sh or Docker need it before the app
+   * runs (ADR 0035). `deploy-settings` prints these, and the scripts check each again.
+   */
+  deployVar?: string;
 }
+
+const Ipv4 = z
+  .string({ message: 'Use an address like 192.0.2.10.' })
+  .trim()
+  .regex(/^[0-9]{1,3}(\.[0-9]{1,3}){3}$/, 'Use an address like 192.0.2.10.')
+  .refine((v) => v.split('.').every((n) => Number(n) <= 255), 'Each part of the address is a number from 0 to 255.');
+const Port = z.coerce
+  .number({ message: 'Use a port number from 1024 to 65535.' })
+  .int({ message: 'Use a port number from 1024 to 65535.' })
+  .min(1024, 'Use a port number from 1024 to 65535.')
+  .max(65535, 'Use a port number from 1024 to 65535.');
+// As a string: the database can hand a stored '1' back as the number 1.
+const YesNo = z.preprocess((v) => (typeof v === 'number' ? String(v) : v), z.enum(['1', '0'], { message: 'Pick one of the choices in the list.' }));
+const YES_NO = [
+  { value: '0', label: 'No' },
+  { value: '1', label: 'Yes' },
+];
 
 export const SETTINGS: SettingDef[] = [
   {
@@ -97,7 +119,160 @@ export const SETTINGS: SettingDef[] = [
     fromServer: (env) => (env.TRUSTED_PROXY_HOPS && /^[1-5]$/.test(env.TRUSTED_PROXY_HOPS) ? Number(env.TRUSTED_PROXY_HOPS) : undefined),
     fallback: 1,
   },
+  {
+    key: 'lan_ip',
+    section: 'network',
+    label: "The server's address for kiosks",
+    help: 'Where the kiosk, and the bundled AdGuard if you use it, can be reached: usually the server\'s address on your home network. If the server is elsewhere and reached over a VPN, its address there.',
+    input: 'text',
+    placeholder: '192.0.2.10',
+    applies: 'next-update',
+    schema: Ipv4,
+    fromServer: (env) => (env.KIOSK_LAN_URL ? new URL(env.KIOSK_LAN_URL).hostname : undefined),
+    fallback: null,
+    deployVar: 'LAN_IP',
+  },
+  {
+    key: 'kiosk_port',
+    section: 'kiosks',
+    label: 'Kiosk port',
+    help: 'The port tablets open the kiosk on. 8180 unless something else on the server uses it.',
+    input: 'number',
+    placeholder: '8180',
+    applies: 'next-update',
+    schema: Port,
+    fromServer: (env) => (env.KIOSK_LAN_URL ? Number(new URL(env.KIOSK_LAN_URL).port) || undefined : undefined),
+    fallback: 8180,
+    deployVar: 'KIOSK_HOST_PORT',
+  },
+  {
+    key: 'adguard_mode',
+    section: 'blocking',
+    label: 'Which AdGuard Home',
+    help: 'Your own AdGuard Home somewhere on your home network, or the one Family time can run itself on this server.',
+    input: 'choice',
+    choices: [
+      { value: 'external', label: 'My own, on my home network' },
+      { value: 'bundled', label: 'The one Family time runs' },
+    ],
+    applies: 'next-update',
+    schema: z.enum(['external', 'bundled'], { message: 'Pick one of the choices in the list.' }),
+    fromServer: (env) => (env.ADGUARD_MODE === 'external' || env.ADGUARD_MODE === 'bundled' ? env.ADGUARD_MODE : undefined),
+    fallback: null,
+    deployVar: 'ADGUARD_MODE',
+  },
+  {
+    key: 'adguard_url',
+    section: 'blocking',
+    label: "AdGuard Home's address",
+    help: "Where Family time reaches AdGuard Home's settings. For the one Family time runs, http://adguard:3000.",
+    input: 'url',
+    placeholder: 'https://192.0.2.53',
+    applies: 'next-update',
+    schema: z
+      .string({ message: 'Use an address like https://192.0.2.53.' })
+      .trim()
+      .transform((v) => v.replace(/\/$/, ''))
+      .pipe(z.string().regex(/^https?:\/\/[A-Za-z0-9.-]+(:[0-9]{2,5})?$/, 'Use an address like https://192.0.2.53. Start with http:// or https:// and put nothing after the port number.')),
+    fromServer: (env) => env.ADGUARD_URL || undefined,
+    fallback: null,
+    deployVar: 'ADGUARD_URL',
+  },
+  {
+    key: 'adguard_user',
+    section: 'blocking',
+    label: "Family time's user name in AdGuard Home",
+    help: 'The AdGuard Home user Family time signs in as. Its password stays on the server, where init.sh made it.',
+    input: 'text',
+    placeholder: 'familytime',
+    applies: 'next-update',
+    schema: z.string({ message: 'Use letters, numbers, dots, dashes or underscores.' }).trim().regex(/^[A-Za-z0-9._-]{1,64}$/, 'Use letters, numbers, dots, dashes or underscores.'),
+    fromServer: (env) => env.ADGUARD_USER || undefined,
+    fallback: null,
+    deployVar: 'ADGUARD_USER',
+  },
+  {
+    key: 'adguard_ca',
+    section: 'blocking',
+    label: "Trust AdGuard Home's own certificate",
+    help: "Yes only if your AdGuard Home uses https with a certificate it made itself. Family time then trusts that certificate for AdGuard alone, nothing else. Put the certificate in secrets/adguard_ca.pem on the server.",
+    input: 'choice',
+    choices: YES_NO,
+    applies: 'next-update',
+    schema: YesNo,
+    fromServer: (env) => (env.ADGUARD_CA_FILE ? '1' : undefined),
+    fallback: '0',
+    deployVar: 'ADGUARD_CA',
+  },
+  {
+    key: 'adguard_allow_untested',
+    section: 'blocking',
+    label: 'Allow an AdGuard Home version not yet tested',
+    help: 'Family time is tested with AdGuard Home v0.107.79. Yes lets it carry on with a newer one, with a warning. Leave it at No unless asked.',
+    input: 'choice',
+    choices: YES_NO,
+    applies: 'next-update',
+    schema: YesNo,
+    fromServer: (env) => (env.ADGUARD_ALLOW_UNTESTED === '1' ? '1' : undefined),
+    fallback: '0',
+    deployVar: 'ADGUARD_ALLOW_UNTESTED',
+  },
+  {
+    key: 'practice_origin',
+    section: 'practice',
+    label: "The practice family's web address",
+    help: 'Its own address, which your web server sends to the practice family. It must be different from the real one.',
+    input: 'url',
+    placeholder: 'https://practice.example.com',
+    applies: 'next-update',
+    schema: z
+      .string({ message: 'Use an address like https://practice.example.com.' })
+      .trim()
+      .transform((v) => v.replace(/\/$/, ''))
+      .pipe(z.string().regex(/^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/, 'Use an address like https://practice.example.com, starting with https:// and with nothing after the name.')),
+    fallback: null,
+    deployVar: 'PRACTICE_ORIGIN',
+  },
+  {
+    key: 'practice_kiosk_port',
+    section: 'practice',
+    label: "The practice kiosk's port",
+    help: '8181 unless something else on the server uses it.',
+    input: 'number',
+    placeholder: '8181',
+    applies: 'next-update',
+    schema: Port,
+    fallback: 8181,
+    deployVar: 'PRACTICE_KIOSK_PORT',
+  },
+  {
+    key: 'practice_kiosk_public_url',
+    section: 'practice',
+    label: 'Address for practice kiosk tablets',
+    help: 'Like the real kiosk\'s: fill it in only if tablets open the practice kiosk at a different address.',
+    input: 'url',
+    placeholder: 'http://192.0.2.21:8181',
+    applies: 'next-update',
+    schema: HttpAddress,
+    fallback: null,
+    deployVar: 'PRACTICE_KIOSK_PUBLIC_URL',
+  },
 ];
+
+/**
+ * The deployment variables the owner set in Admin, as `NAME=value` lines (ADR 0035). Only values set
+ * here, so the server's files still count for the rest until they move. Each value has passed its
+ * setting's check; update.sh checks every line again before using it.
+ */
+export async function deploySettings(db: Db, householdId: string): Promise<string[]> {
+  const lines: string[] = [];
+  for (const def of SETTINGS) {
+    if (!def.deployVar || def.secret) continue;
+    const v = await adminValue(db, householdId, def.key, {});
+    if (v.source === 'admin' && v.value !== null) lines.push(`${def.deployVar}=${String(v.value)}`);
+  }
+  return lines;
+}
 
 // Looked up in SETTINGS each time, never in a copy, so the list is the only place a setting lives.
 export const settingDef = (key: string) => SETTINGS.find((s) => s.key === key);

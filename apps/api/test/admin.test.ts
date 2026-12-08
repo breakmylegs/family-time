@@ -5,7 +5,7 @@ import { AdminSettingsView, KioskPairing } from '@family-time/schemas';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { adminValue, SETTINGS } from '../src/admin/registry.js';
+import { adminValue, deploySettings, setAdminValue, SETTINGS } from '../src/admin/registry.js';
 import { buildKioskServer } from '../src/kiosk/server.js';
 import { postgresLedger } from '@family-time/ledger';
 import { seedHousehold, seedPerson, signedIn } from './accounts.js';
@@ -34,7 +34,7 @@ describe('Admin settings', () => {
     const res = await h.app.inject({ method: 'GET', url: '/api/admin/settings', headers: owner });
     expect(res.statusCode).toBe(200);
     const view = AdminSettingsView.parse(res.json());
-    expect(view.sections.map((s) => s.id)).toEqual(['system', 'network', 'kiosks']);
+    expect(view.sections.map((s) => s.id)).toEqual(['system', 'network', 'blocking', 'practice', 'kiosks']);
     const all = view.sections.flatMap((s) => s.settings);
     // From the server's old setting until set here; otherwise the default.
     expect(all.find((s) => s.key === 'log_level')).toMatchObject({ value: 'warn', source: 'server', applies: 'now' });
@@ -130,6 +130,57 @@ describe('Admin settings', () => {
     expect((await put(h.app, parent, 'log_level', 'debug')).statusCode).toBe(403);
     const { 'x-csrf-token': _, ...noCsrf } = owner;
     expect((await put(h.app, noCsrf, 'log_level', 'debug')).statusCode).toBe(403);
+  });
+});
+
+describe('what update.sh, ft.sh and Docker need (deploy-settings)', () => {
+  it('prints only what was set in Admin, each by its deployment name, never from the environment', async () => {
+    const { h, householdId } = await setUp({ env: { ADGUARD_MODE: 'external', ADGUARD_URL: 'http://192.0.2.53:3000', ADGUARD_USER: 'familytime' } });
+    const db = h.handle.db;
+    expect(await deploySettings(db, householdId)).toEqual([]);
+    const now = new Date();
+    for (const [key, value] of [
+      ['lan_ip', '198.51.100.7'],
+      ['kiosk_port', '8180'],
+      ['adguard_mode', 'external'],
+      ['adguard_url', 'https://192.0.2.53/'],
+      ['adguard_user', 'family-time'],
+      ['adguard_ca', '1'],
+      ['practice_origin', 'https://practice.example.com'],
+      ['practice_kiosk_public_url', 'http://192.0.2.21:8181'],
+      ['log_level', 'debug'],
+    ] as const) {
+      expect(await setAdminValue(db, householdId, key, value, now)).toMatchObject({ ok: true });
+    }
+    expect(await deploySettings(db, householdId)).toEqual([
+      'LAN_IP=198.51.100.7',
+      'KIOSK_HOST_PORT=8180',
+      'ADGUARD_MODE=external',
+      'ADGUARD_URL=https://192.0.2.53',
+      'ADGUARD_USER=family-time',
+      'ADGUARD_CA=1',
+      'PRACTICE_ORIGIN=https://practice.example.com',
+      'PRACTICE_KIOSK_PUBLIC_URL=http://192.0.2.21:8181',
+    ]);
+  });
+
+  it('checks each before saving, so nothing reaches the scripts that is not in its shape', async () => {
+    const { h, householdId } = await setUp();
+    const now = new Date();
+    for (const [key, value] of [
+      ['lan_ip', '192.0.2.300'],
+      ['lan_ip', '192.0.2.1; rm -rf /'],
+      ['kiosk_port', 80],
+      ['adguard_mode', 'both'],
+      ['adguard_url', 'ftp://192.0.2.53'],
+      ['adguard_user', 'family time'],
+      ['adguard_ca', 'yes'],
+      ['practice_origin', 'http://practice.example.com'],
+      ['practice_origin', 'https://practice.example.com/$(id)'],
+    ] as const) {
+      expect(await setAdminValue(h.handle.db, householdId, key, value, now)).toMatchObject({ ok: false });
+    }
+    expect(await deploySettings(h.handle.db, householdId)).toEqual([]);
   });
 });
 

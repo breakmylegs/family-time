@@ -56,11 +56,18 @@ These are the LAN address, ports, and which optional containers run (bundled AdG
    - the registry and the owner-only routes (`GET /api/admin/settings`, `PUT /api/admin/settings/:key`);
    - the Admin screen (Settings, Admin), drawn from the registry;
    - the first settings: the log level (applies now, to both listeners), the address tablets open (applies now: shown with pairing codes and accepted by the kiosk within 15 seconds), and proxies in front (applies at the next update).
-2. **Next:**
-   - AdGuard, with the sealed password;
-   - practice, with start and stop in Admin;
-   - what Docker needs, read by `update.sh` from the database;
-   - the ledger and the optional services.
+2. **Built, the first half:**
+   - **`deploy-settings`:** this CLI command in the image prints the deployment values set in Admin, one `NAME=value` line each. Those are the LAN address, the kiosk port, AdGuard's mode, address, user, certificate trust and untested versions, and the practice family's address, kiosk port and kiosk address.
+   - **Read once:**
+     - `update.sh` and `ft.sh` read them through the version already running, before anything else.
+     - Each line is checked again against a fixed pattern (`ADMIN_LINE` in `scripts/lib/deploy-lib.sh`). A line that doesn't match is refused, and only its name is shown.
+     - The rest go into `FT_ADMIN_ENV`, in memory only.
+   - **Laid over the files, so Admin wins:**
+     - `compose()` applies them for `LAN_IP` and `KIOSK_HOST_PORT`.
+     - `load_adguard_env` applies them before its own checks, so the bundled AdGuard's fixed address and the certificate's https rule still hold.
+     - `practice.sh` applies the practice ones.
+   - **No file needed:** with the AdGuard settings in Admin, `adguard.env` is no longer needed, and the same goes for `practice.env`.
+   - **Still to come:** the Blocking password, sealed so only the worker can read it; practice start and stop from Admin; the ledger and the optional services.
 3. **Last:**
    - backups, with the copy carried in the keys snapshot;
    - each server's existing state files moved into the database on its first update;

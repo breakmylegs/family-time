@@ -73,7 +73,11 @@ readonly BUNDLED_ADGUARD_URL=http://adguard:3000
 load_adguard_env() {
   local file=${1:-deploy/.state/adguard.env} key value
   ADGUARD_MODE="" ADGUARD_URL="" ADGUARD_USER="" ADGUARD_CA=0 ADGUARD_ALLOW_UNTESTED=0 ADGUARD_CA_FILE=""
-  [ -s "$file" ] || return 1
+  # Set in Admin (ADR 0035), the file is not needed; when both are there, Admin wins.
+  if [ ! -s "$file" ]; then
+    admin_has ADGUARD_MODE || return 1
+    file=/dev/null
+  fi
   while IFS='=' read -r key value || [ -n "$key" ]; do
     case $key in
       '' | '#'*) continue ;;
@@ -85,7 +89,8 @@ load_adguard_env() {
     esac
     printf -v "$key" '%s' "$value"
   done < "$file"
-  [ -n "$ADGUARD_MODE" ] && [ -n "$ADGUARD_URL" ] && [ -n "$ADGUARD_USER" ] || { echo "$file needs ADGUARD_MODE, ADGUARD_URL and ADGUARD_USER. Run ./scripts/init.sh again" >&2; return 2; }
+  admin_overlay ADGUARD_MODE ADGUARD_URL ADGUARD_USER ADGUARD_CA ADGUARD_ALLOW_UNTESTED
+  [ -n "$ADGUARD_MODE" ] && [ -n "$ADGUARD_URL" ] && [ -n "$ADGUARD_USER" ] || { echo "AdGuard needs its mode, address and user: set them in Admin, under Blocking" >&2; return 2; }
   ADGUARD_URL=${ADGUARD_URL%/}
   if [ "$ADGUARD_MODE" = bundled ] && [ "$ADGUARD_URL" != "$BUNDLED_ADGUARD_URL" ]; then
     echo "$file: the bundled AdGuard is always at $BUNDLED_ADGUARD_URL" >&2
@@ -96,6 +101,46 @@ load_adguard_env() {
     [ -s secrets/adguard_ca.pem ] || { echo "$file: ADGUARD_CA=1, but secrets/adguard_ca.pem is empty. Put AdGuard's certificate there (docs/setup/network.md)" >&2; return 2; }
     ADGUARD_CA_FILE=/run/app-secrets/adguard_ca.pem
   fi
+  return 0
+}
+
+# ---- Settings set in the app's Admin (ADR 0035).
+# Read once through the deployed image's CLI, checked line by line against the same shapes the state
+# files must have, then kept in FT_ADMIN_ENV (exported, so ft.sh's practice.sh sees it too). They are
+# laid over the files' values, so Admin wins and the files are only the fallback. Never written to disk.
+ADMIN_LINE='^(LAN_IP=[0-9]{1,3}(\.[0-9]{1,3}){3}|KIOSK_HOST_PORT=[0-9]{4,5}|ADGUARD_MODE=(external|bundled)|ADGUARD_URL=https?://[A-Za-z0-9.-]+(:[0-9]{2,5})?|ADGUARD_USER=[A-Za-z0-9._-]{1,64}|ADGUARD_CA=[01]|ADGUARD_ALLOW_UNTESTED=[01]|PRACTICE_ORIGIN=https://[a-z0-9.-]+(:[0-9]{1,5})?|PRACTICE_KIOSK_PORT=[0-9]{4,5}|PRACTICE_KIOSK_PUBLIC_URL=http://[A-Za-z0-9.-]+(:[0-9]{2,5})?)$'
+
+# admin_settings_read TAG: what Admin holds, through TAG's image, while Postgres runs. Nothing, and no
+# error, before there is a household, Postgres or an image that knows the command.
+admin_settings_read() {
+  local tag=$1 out line
+  FT_ADMIN_ENV=""
+  export FT_ADMIN_ENV
+  [ -n "$tag" ] && [ "$tag" != none ] || return 0
+  [ -n "$(IMAGE_TAG=$tag compose ps --status running -q postgres 2>/dev/null)" ] || return 0
+  out=$(IMAGE_TAG=$tag compose run --rm --no-deps -T api node apps/api/dist/cli.js deploy-settings < /dev/null 2>/dev/null) || return 0
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if [[ "$line" =~ $ADMIN_LINE ]]; then
+      FT_ADMIN_ENV+="$line"$'\n'
+    else
+      # Only the name, never the value, in case it is not what it should be.
+      echo "Admin setting ${line%%=*} is not in the expected form, so it was not used" >&2
+    fi
+  done <<< "$out"
+}
+
+# admin_has NAME: whether Admin set it.
+admin_has() { [[ $'\n'"${FT_ADMIN_ENV:-}" == *$'\n'"$1="* ]]; }
+
+# admin_overlay NAME...: each one Admin set replaces the value from the files.
+admin_overlay() {
+  local name line
+  for name in "$@"; do
+    while IFS= read -r line; do
+      [ "${line%%=*}" = "$name" ] && printf -v "$name" '%s' "${line#*=}" && export "${name?}"
+    done <<< "${FT_ADMIN_ENV:-}"
+  done
   return 0
 }
 
@@ -186,9 +231,11 @@ compose() {
       . "$env"
       set +a
     done
+    # What the owner set in Admin wins over the files (ADR 0035).
+    admin_overlay LAN_IP KIOSK_HOST_PORT
     local rc=0
     load_adguard_env || rc=$?
-    [ "$rc" = 1 ] && { echo "deploy/.state/adguard.env is missing: run ./scripts/init.sh, which asks which AdGuard to use (docs/setup/network.md)." >&2; exit 1; }
+    [ "$rc" = 1 ] && { echo "Family time doesn't know which AdGuard Home to use yet: set it in Admin, under Blocking, or run ./scripts/init.sh (docs/setup/network.md)." >&2; exit 1; }
     [ "$rc" = 0 ] || exit 1
     export ADGUARD_MODE ADGUARD_URL ADGUARD_USER ADGUARD_ALLOW_UNTESTED ADGUARD_CA_FILE
     if [ "$ADGUARD_MODE" = bundled ]; then

@@ -132,6 +132,10 @@ deploy() {
   [ -e secrets/oidc_client_secret ] || (umask 077 && : > secrets/oidc_client_secret)
   # The same for AdGuard's certificate, used only when the owner trusts a self-signed one.
   [ -e secrets/adguard_ca.pem ] || (umask 077 && : > secrets/adguard_ca.pem)
+  # Settings set in the app's Admin (ADR 0035), read through the version running now. They win over
+  # the files in deploy/.state, which stay only as the fallback.
+  admin_settings_read "$(state_read current)"
+  [ -n "$FT_ADMIN_ENV" ] && log "settings from Admin: $(printf '%s' "$FT_ADMIN_ENV" | cut -d= -f1 | tr '\n' ' ')"
   # Which AdGuard (ADR 0022): the household's own on the home network, or the bundled one.
   local ag_rc=0 ag_says
   load_adguard_env 2>"$FT_LOG.adguard" || ag_rc=$?

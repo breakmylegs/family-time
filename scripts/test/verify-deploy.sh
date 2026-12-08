@@ -346,6 +346,35 @@ case_39() {
   end_case
 }
 
+case_40() {
+  new_case "settings set in Admin win over the files: AdGuard's address and the kiosk's are Admin's (ADR 0035)"
+  old=$(head12 "$H"); set_deployed "$old"
+  push_commit
+  run_update SHIM_PG_RUNNING=1 "SHIM_ADMIN_ENV=ADGUARD_URL=http://192.0.2.54:3000
+LAN_IP=198.51.100.7
+KIOSK_HOST_PORT=8280"
+  expect_rc 0
+  # Read through the version running before this deploy.
+  expect_call "cli.js deploy-settings .*IMAGE_TAG=$old"
+  expect_out "settings from Admin: ADGUARD_URL LAN_IP KIOSK_HOST_PORT"
+  expect_call "curl .*http://192.0.2.54:3000/control/status \[login-on-stdin\]"
+  expect_no_call "curl .*http://192.0.2.53:3000"
+  grep -q "^LAN_IP=198.51.100.7 KIOSK_HOST_PORT=8280$" "$C/calls.log.env" 2>/dev/null || fail_check "the app was not started with Admin's address: $(cat "$C/calls.log.env" 2>/dev/null)"
+  end_case
+}
+
+case_41() {
+  new_case "an Admin setting not in its expected form is refused, and the file's value is used"
+  old=$(head12 "$H"); set_deployed "$old"
+  push_commit
+  run_update SHIM_PG_RUNNING=1 "SHIM_ADMIN_ENV=ADGUARD_URL=http://192.0.2.54:3000/\$(id)"
+  expect_rc 0
+  expect_out "Admin setting ADGUARD_URL is not in the expected form"
+  expect_call "curl .*http://192.0.2.53:3000/control/status"
+  expect_no_call "192.0.2.54"
+  end_case
+}
+
 case_5() {
   new_case "a dump that cannot be read back stops before migrating, and is deleted"
   set_deployed "aaaaaaaaaaaa"
@@ -593,7 +622,7 @@ case_34() {
   end_case
 }
 
-ALL_CASES=$(seq 1 39)
+ALL_CASES=$(seq 1 41)
 # FT_CASES="6 7 8" runs only those cases. On the Windows laptop a full run can exhaust the process
 # table, so run it there in batches; on Linux run all of them.
 SELECTED=${FT_CASES:-$ALL_CASES}
