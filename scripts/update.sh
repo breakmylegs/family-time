@@ -148,7 +148,11 @@ deploy() {
     fail "$EXIT_PREFLIGHT" "$ag_says"
   fi
   rm -f "$FT_LOG.adguard"
-  if [ "$ADGUARD_MODE" = external ]; then
+  if [ "$ADGUARD_MODE" = external ] && admin_has ADGUARD_PASSWORD_IN_ADMIN; then
+    # Set in Admin and sealed for the worker (ADR 0035), the password is not on this server to try.
+    # The worker signs in after the update, and says in the app if the login is refused.
+    log "AdGuard's password is set in Admin, so the worker signs in to $ADGUARD_URL after the update, and the app says so if the login is refused"
+  elif [ "$ADGUARD_MODE" = external ]; then
     command -v curl >/dev/null || fail "$EXIT_PREFLIGHT" "curl is not installed, so the AdGuard at $ADGUARD_URL cannot be checked. Run: sudo apt install curl"
     ag_says=$(adguard_check) || fail "$EXIT_PREFLIGHT" "$ag_says"
     [ -n "$ag_says" ] && log "note: ${ag_says#warn }"

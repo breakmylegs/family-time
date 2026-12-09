@@ -71,7 +71,15 @@ These are the LAN address, ports, and which optional containers run (bundled AdG
      - "Where points and pocket money are kept" (Postgres, or Postgres and the Besu ledger) gives the scripts `LEDGER_ADAPTER` and whether Besu's containers run, together, so they never disagree. "Run AI on this server" switches local AI on or off.
      - `admin_profiles` changes only the profiles Admin set, and leaves any other the files name.
      - `effective_profiles` is what `update.sh` starts and what the nightly backup reads to know whether to copy the Besu chain. The backup now reads Admin too.
-   - **Still to come:** the Blocking password, sealed so only the worker can read it; practice start and stop from Admin.
+   - **AdGuard's password, typed in Admin:**
+     - **The key:** the worker's sealing key is derived from the ledger signer key, which only the worker holds and every server has (`packages/db/src/seal.ts`: HKDF-SHA256, then X25519). There is no new file to make.
+     - **Sealing:** at start the worker publishes the public half in the settings table. The api seals what the owner types with it (X25519, HKDF, AES-256-GCM), stores only the sealed value, and can never open it again.
+     - **Who sees what:** Admin shows only whether one is set. The audit log records only "set". `deploy-settings` prints `ADGUARD_PASSWORD_IN_ADMIN=1` and never the password.
+     - **The worker and its commands:** the worker, and `ft.sh adguard-setup` and `services-sync` (which run in it), open it at start. Without one they use `secrets/adguard_password` as before.
+     - **If it can't be opened:** a sealed password that can't be opened, because the signer key changed since, is reported, and the file is used. The owner types it again.
+     - **`update.sh`:** with the password in Admin, it can't try the login from the server, so it leaves that to the worker and says so. A refused login now reads "didn't accept Family time's password", not "isn't answering".
+     - **Accepted risk:** someone who controls the api could publish a public key of their own. They could equally read what the owner types as it arrives, so this adds no exposure beyond an api compromise.
+   - **Still to come:** practice start and stop from Admin.
 3. **Last:**
    - backups, with the copy carried in the keys snapshot;
    - each server's existing state files moved into the database on its first update;

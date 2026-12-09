@@ -2,7 +2,7 @@
 // section, its words, how a value is checked, and when a change takes effect. Values live in the
 // settings table under `admin.<key>`. Until the owner sets one, the value the server was started
 // with (its old settings file, through the environment) still counts, so nothing changes on update.
-import { settings, type Db } from '@family-time/db';
+import { seal, sealPublicKey, settings, type Db } from '@family-time/db';
 import type { AdminSection, AdminSetting, AdminSettingValue } from '@family-time/schemas';
 import { and, eq, like } from 'drizzle-orm';
 import { z } from 'zod';
@@ -194,6 +194,19 @@ export const SETTINGS: SettingDef[] = [
     deployVar: 'ADGUARD_USER',
   },
   {
+    key: 'adguard_password',
+    section: 'blocking',
+    label: "Family time's password in AdGuard Home",
+    help: "The password of that AdGuard Home user. It is locked so only the part of Family time that talks to AdGuard can read it; this screen never shows it again. Leave it empty to keep the one made when Family time was installed.",
+    input: 'text',
+    applies: 'next-update',
+    schema: z.string({ message: 'Use at least 8 characters.' }).min(8, 'Use at least 8 characters.').max(200, 'Use at most 200 characters.'),
+    fallback: null,
+    secret: true,
+    // Never the password: only that one is set here, so update.sh leaves its own check to the worker.
+    deployLines: () => ['ADGUARD_PASSWORD_IN_ADMIN=1'],
+  },
+  {
     key: 'adguard_ca',
     section: 'blocking',
     label: "Trust AdGuard Home's own certificate",
@@ -298,10 +311,12 @@ export const SETTINGS: SettingDef[] = [
 export async function deploySettings(db: Db, householdId: string): Promise<string[]> {
   const lines: string[] = [];
   for (const def of SETTINGS) {
-    if ((!def.deployVar && !def.deployLines) || def.secret) continue;
+    if (!def.deployVar && !def.deployLines) continue;
+    // A secret never gives its value: only its fixed lines, saying that one is set.
+    if (def.secret && !def.deployLines) continue;
     const v = await adminValue(db, householdId, def.key, {});
     if (v.source !== 'admin' || v.value === null) continue;
-    if (def.deployLines) lines.push(...def.deployLines(String(v.value)));
+    if (def.deployLines) lines.push(...def.deployLines(def.secret ? '' : String(v.value)));
     else lines.push(`${def.deployVar}=${String(v.value)}`);
   }
   return lines;
@@ -314,6 +329,8 @@ const stored = (key: string) => `admin.${key}`;
 /** The value if it passes the setting's own check, else undefined. */
 const checked = (def: SettingDef, value: unknown) => {
   if (value === undefined || value === null) return undefined;
+  // A secret is stored sealed for the worker: what counts is that it is a sealed value.
+  if (def.secret) return typeof value === 'string' && value.startsWith('v1.') ? value : undefined;
   const r = def.schema.safeParse(value);
   return r.success ? (r.data as AdminSettingValue) : undefined;
 };
@@ -380,9 +397,17 @@ export async function setAdminValue(db: Db, householdId: string, key: string, va
   }
   const parsed = def.schema.safeParse(value);
   if (!parsed.success) return { ok: false, detail: parsed.error.issues[0]?.message ?? "That didn't save. Check the value and try again." };
+  let toStore: AdminSettingValue = parsed.data;
+  if (def.secret) {
+    // Sealed for the worker before it is stored: the api can never open it again (ADR 0035).
+    const publicKey = await sealPublicKey(db, householdId);
+    if (!publicKey) return { ok: false, detail: "Family time's worker hasn't started yet, so this can't be saved safely. Try again in a minute." };
+    toStore = seal(String(parsed.data), publicKey);
+  }
   await db
     .insert(settings)
-    .values({ householdId, key: stored(key), value: parsed.data, updatedAt: now })
-    .onConflictDoUpdate({ target: [settings.householdId, settings.key], set: { value: parsed.data, updatedAt: now } });
+    .values({ householdId, key: stored(key), value: toStore, updatedAt: now })
+    .onConflictDoUpdate({ target: [settings.householdId, settings.key], set: { value: toStore, updatedAt: now } });
+  if (def.secret) return { ok: true, value: null };
   return { ok: true, value: parsed.data };
 }

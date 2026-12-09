@@ -1,6 +1,6 @@
 // The server's command line. Run it through ./scripts/ft.sh, which starts it in the api image.
 import { AdGuard, adguardFetch } from '@family-time/adguard-client';
-import { connectionConfig, readSecret, recordBackup, schema, setMaintenance, type Db } from '@family-time/db';
+import { connectionConfig, recordBackup, schema, setMaintenance, workerAdguardPassword, type Db } from '@family-time/db';
 import type { ChildStatus } from '@family-time/schemas';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
@@ -119,9 +119,12 @@ function printStatus(s: ChildStatus): void {
   }
 }
 
-function adguardFromEnv(): { client: AdGuard; username: string; password: string } {
-  const password = readSecret('ADGUARD_PASSWORD');
-  if (!password) throw new CliError('No AdGuard password. Run ./scripts/init.sh, which makes secrets/adguard_password.');
+async function adguardFromEnv(db: Db): Promise<{ client: AdGuard; username: string; password: string }> {
+  // From Admin when the owner set it there, sealed for the worker this runs in (ADR 0035); else the file.
+  const found = await workerAdguardPassword(db);
+  if (found.problem) console.error(found.problem);
+  const password = found.password;
+  if (!password) throw new CliError('No AdGuard password. Set it in Admin, under Blocking, or run ./scripts/init.sh, which makes secrets/adguard_password.');
   const username = process.env.ADGUARD_USER ?? 'familytime';
   // The owner's self-signed certificate, when they opted in, trusted by the AdGuard client only.
   const fetchImpl = adguardFetch(process.env.ADGUARD_CA_FILE);
@@ -169,13 +172,13 @@ async function run(db: Db, command: string, args: ReturnType<typeof flags>): Pro
       return 0;
     }
     case 'services-sync': {
-      const r = await syncServices(db, adguardFromEnv().client);
+      const r = await syncServices(db, (await adguardFromEnv(db)).client);
       console.log(r.added.length ? `Added: ${r.added.join(', ')}.` : 'Nothing new to add.');
       if (r.missing.length) console.log(`Not in this AdGuard's catalogue: ${r.missing.join(', ')}.`);
       return 0;
     }
     case 'adguard-setup': {
-      const ag = adguardFromEnv();
+      const ag = await adguardFromEnv(db);
       const apply = switches.has('yes');
       const { steps, notes } = await adguardSetup(db, ag.client, {
         username: ag.username,

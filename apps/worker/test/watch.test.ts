@@ -27,6 +27,16 @@ describe('AdGuard health', () => {
     expect(await adguardProblem(adguard)).toBe("The blocking service isn't answering.");
   });
 
+  it("says when it answers but refuses Family time's password, and where to put it right (ADR 0035)", async () => {
+    const fake = new FakeAdGuard();
+    const wrong = new AdGuard({ baseUrl: await fake.start(), username: fake.username, password: 'not-real', timeoutMs: 2000 });
+    try {
+      expect(await adguardProblem(wrong)).toBe("The blocking service didn't accept Family time's password. Check the user and password in Admin, under Blocking.");
+    } finally {
+      await fake.stop();
+    }
+  });
+
   it('tells once after three unwell minutes in a row, and once when it is back', () => {
     const w = new AdGuardWatch();
     const turns = ['x', 'x', null, 'x', 'x', 'x', 'x', 'x', null, null].map((p) => w.observe(p));

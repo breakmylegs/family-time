@@ -108,7 +108,7 @@ load_adguard_env() {
 # Read once through the deployed image's CLI, checked line by line against the same shapes the state
 # files must have, then kept in FT_ADMIN_ENV (exported, so ft.sh's practice.sh sees it too). They are
 # laid over the files' values, so Admin wins and the files are only the fallback. Never written to disk.
-ADMIN_LINE='^(LAN_IP=[0-9]{1,3}(\.[0-9]{1,3}){3}|KIOSK_HOST_PORT=[0-9]{4,5}|ADGUARD_MODE=(external|bundled)|ADGUARD_URL=https?://[A-Za-z0-9.-]+(:[0-9]{2,5})?|ADGUARD_USER=[A-Za-z0-9._-]{1,64}|ADGUARD_CA=[01]|ADGUARD_ALLOW_UNTESTED=[01]|PRACTICE_ORIGIN=https://[a-z0-9.-]+(:[0-9]{1,5})?|PRACTICE_KIOSK_PORT=[0-9]{4,5}|PRACTICE_KIOSK_PUBLIC_URL=http://[A-Za-z0-9.-]+(:[0-9]{2,5})?|LEDGER_ADAPTER=(postgres|besu)|FT_PROFILE_BESU=[01]|FT_PROFILE_AI=[01])$'
+ADMIN_LINE='^(LAN_IP=[0-9]{1,3}(\.[0-9]{1,3}){3}|KIOSK_HOST_PORT=[0-9]{4,5}|ADGUARD_MODE=(external|bundled)|ADGUARD_URL=https?://[A-Za-z0-9.-]+(:[0-9]{2,5})?|ADGUARD_USER=[A-Za-z0-9._-]{1,64}|ADGUARD_CA=[01]|ADGUARD_ALLOW_UNTESTED=[01]|PRACTICE_ORIGIN=https://[a-z0-9.-]+(:[0-9]{1,5})?|PRACTICE_KIOSK_PORT=[0-9]{4,5}|PRACTICE_KIOSK_PUBLIC_URL=http://[A-Za-z0-9.-]+(:[0-9]{2,5})?|LEDGER_ADAPTER=(postgres|besu)|FT_PROFILE_BESU=[01]|FT_PROFILE_AI=[01]|ADGUARD_PASSWORD_IN_ADMIN=1)$'
 
 # admin_settings_read TAG: what Admin holds, through TAG's image, while Postgres runs. Nothing, and no
 # error, before there is a household, Postgres or an image that knows the command.

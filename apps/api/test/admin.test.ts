@@ -1,6 +1,6 @@
 // The owner's Admin settings (ADR 0035): sections, checks, where a value comes from, the audit log,
 // and the settings that apply at once.
-import { auditEvents, settings } from '@family-time/db';
+import { auditEvents, publishSealKey, sealKeyFrom, settings, unseal } from '@family-time/db';
 import { AdminSettingsView, KioskPairing } from '@family-time/schemas';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -109,6 +109,8 @@ describe('Admin settings', () => {
     SETTINGS.push({ key: 'test_secret', section: 'sign-in', label: 'A secret', help: 'For the test.', input: 'text', applies: 'next-update', schema: z.string().min(4), fallback: null, secret: true, fromServer: () => 'from-env' });
     try {
       const { h, owner } = await setUp();
+      // The worker has started once, and published its key.
+      await publishSealKey(h.handle.db, sealKeyFrom(`0x${'1'.repeat(64)}`).publicKey);
       const view = async () => AdminSettingsView.parse((await h.app.inject({ method: 'GET', url: '/api/admin/settings', headers: owner })).json()).sections.flatMap((s) => s.settings).find((s) => s.key === 'test_secret')!;
       // Never from the environment.
       expect(await view()).toMatchObject({ secret: true, isSet: false, value: null, hasServerValue: false });
@@ -123,6 +125,27 @@ describe('Admin settings', () => {
     } finally {
       SETTINGS.splice(SETTINGS.findIndex((s) => s.key === 'test_secret'), 1);
     }
+  });
+
+  it("seals AdGuard's password for the worker, which alone can open it, and tells the scripts only that it is set", async () => {
+    const { h, owner, householdId } = await setUp();
+    // Before the worker has started, there is nothing to seal with: refused, nothing stored.
+    const early = await put(h.app, owner, 'adguard_password', 'not-real-adguard-pw');
+    expect(early.statusCode).toBe(400);
+    expect(early.json().detail).toMatch(/worker hasn't started yet/);
+    const worker = sealKeyFrom(`0x${'1'.repeat(64)}`);
+    await publishSealKey(h.handle.db, worker.publicKey);
+    expect((await put(h.app, owner, 'adguard_password', 'short')).json().detail).toMatch(/at least 8/);
+    const res = await put(h.app, owner, 'adguard_password', 'not-real-adguard-pw');
+    expect(res.statusCode).toBe(200);
+    expect(res.body).not.toContain('not-real-adguard-pw');
+    const [row] = await h.handle.db.select().from(settings).where(eq(settings.key, 'admin.adguard_password'));
+    expect(JSON.stringify(row)).not.toContain('not-real-adguard-pw');
+    // Only the worker's key opens it.
+    expect(unseal(row!.value as string, worker.privateKey)).toBe('not-real-adguard-pw');
+    expect(await deploySettings(h.handle.db, householdId)).toEqual(['ADGUARD_PASSWORD_IN_ADMIN=1']);
+    const audit = await h.handle.db.select().from(auditEvents).where(eq(auditEvents.targetId, 'adguard_password'));
+    expect(JSON.stringify(audit)).not.toContain('not-real-adguard-pw');
   });
 
   it('refuses a parent, and a change without the CSRF token', async () => {

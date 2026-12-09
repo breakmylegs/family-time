@@ -391,6 +391,17 @@ FT_PROFILE_AI=0"
   end_case
 }
 
+case_43() {
+  new_case "with AdGuard's password set in Admin, update.sh leaves the login to the worker, and says so"
+  old=$(head12 "$H"); set_deployed "$old"
+  push_commit
+  run_update SHIM_PG_RUNNING=1 "SHIM_ADMIN_ENV=ADGUARD_PASSWORD_IN_ADMIN=1"
+  expect_rc 0
+  expect_out "AdGuard's password is set in Admin, so the worker signs in to http://192.0.2.53:3000 after the update"
+  expect_no_call "curl .*control/status"
+  end_case
+}
+
 case_5() {
   new_case "a dump that cannot be read back stops before migrating, and is deleted"
   set_deployed "aaaaaaaaaaaa"
@@ -638,7 +649,7 @@ case_34() {
   end_case
 }
 
-ALL_CASES=$(seq 1 42)
+ALL_CASES=$(seq 1 43)
 # FT_CASES="6 7 8" runs only those cases. On the Windows laptop a full run can exhaust the process
 # table, so run it there in batches; on Linux run all of them.
 SELECTED=${FT_CASES:-$ALL_CASES}

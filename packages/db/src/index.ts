@@ -77,3 +77,4 @@ export { DEFAULT_STOPPING_POINT_MINUTES, loadRules, SETTING_STOPPING_POINT } fro
 export { loadEconomy, loadRates, DEFAULT_RATES, DEFAULT_ALLOWANCE_MINUTES, SETTING_ECONOMY, type Economy, type Rates } from './economy.js';
 export { lastBackup, maintenance, recordBackup, setMaintenance, SETTING_LAST_BACKUP, SETTING_MAINTENANCE, type LastBackup, type Maintenance } from './ops.js';
 export { AUDIT_DAYS, RETENTION, sweep, type RetentionRule } from './retention.js';
+export { publishSealKey, seal, SEAL_PUBLIC_KEY, sealKeyFrom, sealPublicKey, unseal, unsealedAdminSecret, workerAdguardPassword } from './seal.js';

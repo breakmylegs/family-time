@@ -1,5 +1,5 @@
 import { AdGuard, adguardFetch } from '@family-time/adguard-client';
-import { connectionConfig, readSecret, schema, type Db } from '@family-time/db';
+import { connectionConfig, readSecret, schema, workerAdguardPassword, type Db } from '@family-time/db';
 import { besuLedger, DEFAULT_CHAIN_ID, viemChain } from '@family-time/ledger';
 import { CHANGE_CHANNEL, vapidFromFile } from '@family-time/notify';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -18,7 +18,11 @@ const boss = new PgBoss({ ...config, max: 6, useListenNotify: true, notifyHeartb
 // AdGuard's admin API: the household's own AdGuard on the home network (the default), or the
 // bundled one on the internal network (ADR 0022). ADGUARD_URL and ADGUARD_USER come from
 // deploy/.state/adguard.env, written by init.sh, with the password in secrets/adguard_password.
-const adguardPassword = readSecret('ADGUARD_PASSWORD');
+// The password from Admin, sealed so only this worker can open it, when the owner set one there
+// (ADR 0035); otherwise secrets/adguard_password, as before.
+const adguardSecret = await workerAdguardPassword(db);
+if (adguardSecret.problem) log('warn', 'adguard_password_from_admin', { problem: adguardSecret.problem });
+const adguardPassword = adguardSecret.password;
 // The owner's self-signed certificate, when they opted in, trusted by the AdGuard client only.
 const adguardFetchImpl = adguardFetch(process.env.ADGUARD_CA_FILE);
 const adguard = adguardPassword
