@@ -70,6 +70,11 @@ const Port = z.coerce
   .max(65535, 'Use a port number from 1024 to 65535.');
 // As a string: the database can hand a stored '1' back as the number 1.
 const YesNo = z.preprocess((v) => (typeof v === 'number' ? String(v) : v), z.enum(['1', '0'], { message: 'Pick one of the choices in the list.' }));
+// The same characters backup.sh has always allowed in backup.env: a path or a restic address.
+const RepoAddress = z
+  .string({ message: 'Use a folder like /mnt/backup/family-time/data, or a restic address.' })
+  .trim()
+  .regex(/^[A-Za-z0-9_./:@%+=-]{1,300}$/, 'Use a folder like /mnt/backup/family-time/data, or a restic address, with no spaces.');
 const YES_NO = [
   { value: '0', label: 'No' },
   { value: '1', label: 'Yes' },
@@ -260,6 +265,30 @@ export const SETTINGS: SettingDef[] = [
     schema: YesNo,
     fallback: '0',
     deployLines: (v) => [`FT_PROFILE_AI=${v}`],
+  },
+  {
+    key: 'backup_repo',
+    section: 'backups',
+    label: 'Where the nightly backup goes',
+    help: 'A folder on another disk, or a restic repository address, such as /mnt/backup/family-time/data or sftp:backup.example:/family-time/data. Takes effect from the next backup.',
+    input: 'text',
+    placeholder: '/mnt/backup/family-time/data',
+    applies: 'now',
+    schema: RepoAddress,
+    fallback: null,
+    deployVar: 'BACKUP_REPO',
+  },
+  {
+    key: 'backup_keys_repo',
+    section: 'backups',
+    label: 'Where the keys backup goes',
+    help: 'A second place, ideally somewhere other than the nightly backup, for the server\'s keys. You need it, and its password, to bring Family time back on a new server.',
+    input: 'text',
+    placeholder: '/mnt/backup/family-time/keys',
+    applies: 'now',
+    schema: RepoAddress,
+    fallback: null,
+    deployVar: 'BACKUP_KEYS_REPO',
   },
   {
     key: 'practice_origin',

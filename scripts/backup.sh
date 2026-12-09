@@ -26,6 +26,8 @@ KEEP=(--keep-daily 7 --keep-weekly 4 --keep-monthly 6)
 # Tables a complete dump must hold data for.
 REQUIRED=(households people ledger_entries audit_events __drizzle_migrations)
 STAGE=backups/staging
+# What goes in the keys repository, gathered here first (ADR 0035).
+KEYSTAGE=backups/staging-keys
 LOCK=.deploy/backup.lock
 
 say() { printf '%s backup: %s\n' "$(TZ=Europe/London date '+%Y-%m-%d %H:%M:%S')" "$*"; }
@@ -39,7 +41,7 @@ cleanup() {
   if [ "$besu_stopped" = 1 ]; then
     compose start besu >/dev/null 2>&1 || say "Besu did not start again. Run: ./scripts/update.sh"
   fi
-  rm -rf "$STAGE"
+  rm -rf "$STAGE" "$KEYSTAGE"
   [ "$locked" = 1 ] && rm -rf "$LOCK"
   if [ -n "$problem" ]; then
     # Recorded, so the System page shows it and the worker tells the owners.
@@ -60,14 +62,20 @@ fail() {
 
 # 0 preflight. Nothing is recorded as failed here: backups are not set up yet.
 command -v restic >/dev/null || { say "restic is not installed. Run: sudo apt install restic"; exit 10; }
-[ -s deploy/.state/backup.env ] || { say "no deploy/.state/backup.env. Run ./scripts/init.sh, which makes it"; exit 10; }
-load_backup_env || exit 10
 [ -s secrets/restic_password ] && [ -s secrets/restic_keys_password ] || { say "no restic passwords in secrets/. Run ./scripts/init.sh again"; exit 10; }
 IMAGE_TAG=$(state_read current)
 export IMAGE_TAG
 [ -n "$IMAGE_TAG" ] || { say "nothing is deployed yet. Run ./scripts/update.sh first"; exit 10; }
-# Settings set in Admin (ADR 0035): whether the Besu ledger runs, for one.
+# Settings set in Admin (ADR 0035): where the backups go, and whether the Besu ledger runs.
 admin_settings_read "$IMAGE_TAG"
+# Where the backups go: Admin's, or else deploy/.state/backup.env, which must then be in its form.
+if [ -s deploy/.state/backup.env ]; then
+  load_backup_env || exit 10
+else
+  BACKUP_REPO="" BACKUP_KEYS_REPO=""
+fi
+admin_overlay BACKUP_REPO BACKUP_KEYS_REPO
+[ -n "$BACKUP_REPO" ] && [ -n "$BACKUP_KEYS_REPO" ] || { say "Family time doesn't know where to keep backups yet. Set both repositories in Admin, under Backups (docs/setup/backup.md)"; exit 10; }
 
 # 1 lock: never during a deploy, never two at once.
 mkdir -p .deploy
@@ -76,11 +84,11 @@ mkdir "$LOCK" 2>/dev/null || { say "another backup is running. If none is, remov
 locked=1
 
 data() { restic -r "$BACKUP_REPO" --password-file secrets/restic_password "$@"; }
-keys() { restic -r "$BACKUP_KEYS_REPO" --password-file secrets/restic_keys_password "$@"; }
+keys() { restic -r "$BACKUP_KEYS_REPO" --password-file "$PWD/secrets/restic_keys_password" "$@"; }
 
 # The first run makes the repositories.
-data cat config >/dev/null 2>&1 || data init >/dev/null || fail 32 "could not make the data repository (see deploy/.state/backup.env)"
-keys cat config >/dev/null 2>&1 || keys init >/dev/null || fail 32 "could not make the keys repository (see deploy/.state/backup.env)"
+data cat config >/dev/null 2>&1 || data init >/dev/null || fail 32 "could not make the data repository. Check where backups go, in Admin, under Backups"
+keys cat config >/dev/null 2>&1 || keys init >/dev/null || fail 32 "could not make the keys repository. Check where backups go, in Admin, under Backups"
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
@@ -129,7 +137,17 @@ say "3/5 storing the snapshot"
 summary=$(data backup --json --tag nightly --host family-time "$STAGE" | grep '"message_type":"summary"' || true)
 snapshot=$(printf '%s' "$summary" | sed -nE 's/.*"snapshot_id":"([0-9a-f]+)".*/\1/p')
 [ -n "$snapshot" ] || fail 32 "restic did not make a snapshot of the data"
-keys backup --tag keys --host family-time --exclude secrets/restic_keys_password secrets deploy/.state >/dev/null || fail 32 "restic did not make a snapshot of the keys"
+# The keys: secrets/ (not the keys repository's own password) and deploy/.state, with where the
+# backups go written out as backup.env even when it lives only in Admin (ADR 0035). A bare new
+# server has no database to ask, so restore.sh --keys finds the data repository through this copy.
+rm -rf "$KEYSTAGE"
+mkdir -p "$KEYSTAGE/deploy"
+chmod 700 "$KEYSTAGE"
+cp -a secrets "$KEYSTAGE/" && rm -f "$KEYSTAGE/secrets/restic_keys_password"
+cp -a deploy/.state "$KEYSTAGE/deploy/"
+printf 'BACKUP_REPO=%s\nBACKUP_KEYS_REPO=%s\n' "$BACKUP_REPO" "$BACKUP_KEYS_REPO" > "$KEYSTAGE/deploy/.state/backup.env"
+(cd "$KEYSTAGE" && keys backup --tag keys --host family-time secrets deploy/.state >/dev/null) || fail 32 "restic did not make a snapshot of the keys"
+rm -rf "$KEYSTAGE"
 say "snapshot ${snapshot:0:8}"
 
 # 5 check, then rotate

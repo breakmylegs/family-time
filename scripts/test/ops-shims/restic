@@ -15,6 +15,11 @@ case " $* " in
   *" cat config "*) [ -f "$repo/config" ]; exit $? ;;
   *" init "*) mkdir -p "$repo" && touch "$repo/config"; exit 0 ;;
   *" backup --json "*) fails snapshot && exit 1; echo '{"message_type":"status"}'; echo '{"message_type":"summary","snapshot_id":"abcdef1234567890abcdef"}'; exit 0 ;;
+  # The keys snapshot (ADR 0035): what backup.env it holds, and never the keys repository's password.
+  *" backup --tag keys "*)
+    [ -f deploy/.state/backup.env ] && cp deploy/.state/backup.env "$SHIM_LOG.keysnap"
+    [ -e secrets/restic_keys_password ] && echo "LEAKED restic_keys_password" >> "$SHIM_LOG.keysnap"
+    exit 0 ;;
   *" backup "*) exit 0 ;;
   *" check "*) fails check && exit 1; exit 0 ;;
   *" forget "*) exit 0 ;;

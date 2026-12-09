@@ -85,7 +85,10 @@ These are the LAN address, ports, and which optional containers run (bundled AdG
      - **Reporting back:** it answers through `practice-state`: on and until when, with the link and the kiosk address, or off, or why it failed. The answer goes on standard input, so the link's key never appears on a command line.
      - **What Admin shows:** the result, the link included, which only the owner can see. Installing the timer is in `docs/setup/practice.md`.
 3. **Last:**
-   - backups, with the copy carried in the keys snapshot;
+   - **Backups (built):**
+     - The two repositories are Admin settings, and the nightly backup reads them each run, over `backup.env` when that is still there.
+     - The keys snapshot is gathered in a staging folder: `secrets/` without the keys repository's own password, `deploy/.state`, and a `backup.env` written from the values in force.
+     - So `restore.sh --keys` on a bare server finds the data repository as before, though no such file exists on the live server.
    - each server's existing state files moved into the database on its first update;
    - the files removed.
 

@@ -104,8 +104,9 @@ new_case "refuses without the backup settings, and records nothing"
 rm "$H/deploy/.state/backup.env"
 run backup.sh
 expect_rc 10
-expect_out "init.sh"
+expect_out "Set both repositories in Admin, under Backups"
 expect_nothing_recorded
+expect_no_call "restic -r"
 end_case
 
 new_case "makes the repositories, dumps, checks, stores, checks again, then rotates and records"
@@ -115,7 +116,10 @@ expect_call "restic -r $C/repo-data .* init"
 expect_call "restic -r $C/repo-keys .* init"
 expect_call "pg_dump -U family_time -d family_time --format=custom"
 expect_call "pg_restore --list"
-expect_call "backup --tag keys --host family-time --exclude secrets/restic_keys_password secrets deploy/.state"
+expect_call "backup --tag keys --host family-time secrets deploy/.state"
+# The keys snapshot carries where the backups go, and never its own password (ADR 0035).
+[ "$(cat "$C/calls.log.keysnap" 2>/dev/null)" = "$(printf 'BACKUP_REPO=%s\nBACKUP_KEYS_REPO=%s' "$C/repo-data" "$C/repo-keys")" ] || fail_check "the keys snapshot holds: $(cat "$C/calls.log.keysnap" 2>/dev/null)"
+[ ! -e "$H/backups/staging-keys" ] || fail_check "the keys staging folder was left behind"
 expect_order "restic -r $C/repo-data .* check" "restic -r $C/repo-data .* forget"
 expect_recorded "--result ok --bytes 20000 --snapshot abcdef123456"
 [ ! -e "$H/backups/staging" ] || fail_check "the staging folder was left behind"
@@ -148,6 +152,17 @@ run backup.sh
 expect_rc 11
 expect_no_call "pg_dump"
 expect_nothing_recorded
+end_case
+
+new_case "takes where backups go from Admin, with no backup.env, and writes it into the keys snapshot (ADR 0035)"
+rm "$H/deploy/.state/backup.env"
+run backup.sh "SHIM_ADMIN_ENV=BACKUP_REPO=$C/admin-data
+BACKUP_KEYS_REPO=$C/admin-keys"
+expect_rc 0
+expect_call "restic -r $C/admin-data .* init"
+expect_call "restic -r $C/admin-keys .* init"
+[ "$(cat "$C/calls.log.keysnap" 2>/dev/null)" = "$(printf 'BACKUP_REPO=%s\nBACKUP_KEYS_REPO=%s' "$C/admin-data" "$C/admin-keys")" ] || fail_check "the keys snapshot holds: $(cat "$C/calls.log.keysnap" 2>/dev/null)"
+[ ! -e "$H/deploy/.state/backup.env" ] || fail_check "a backup.env was written on the server"
 end_case
 
 new_case "refuses a backup.env that would run a command"
