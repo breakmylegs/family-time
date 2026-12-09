@@ -165,6 +165,35 @@ expect_call "restic -r $C/admin-keys .* init"
 [ ! -e "$H/deploy/.state/backup.env" ] || fail_check "a backup.env was written on the server"
 end_case
 
+# 9 December: the only backup on the new server failed with "could not make the data repository",
+# and restic's reason was thrown away.
+new_case "a repository that is there but will not open is reported in restic's words, and never made again"
+run backup.sh SHIM_FAIL=wrongpw
+expect_rc 32
+expect_out "the data repository at $C/repo-data is there but will not open: restic said: Fatal: wrong password or no key found"
+expect_no_call "restic -r $C/repo-data .* init"
+end_case
+
+new_case "when a repository cannot be made, restic's reason is in the message"
+run backup.sh SHIM_FAIL=initfail
+expect_rc 32
+expect_out "could not make the data repository at $C/repo-data: restic said: Fatal: create repository at $C/repo-data failed: mkdir $C/repo-data: permission denied"
+end_case
+
+new_case "backs up with every setting in Admin and no settings files at all"
+rm -f "$H/deploy/.state/backup.env" "$H/deploy/.state/network.env" "$H/deploy/.state/adguard.env"
+run backup.sh "SHIM_ADMIN_ENV=LAN_IP=192.0.2.10
+ADGUARD_MODE=external
+ADGUARD_URL=http://192.0.2.53:3000
+ADGUARD_USER=familytime
+BACKUP_REPO=$C/admin-data
+BACKUP_KEYS_REPO=$C/admin-keys"
+expect_rc 0
+expect_out "made the data repository at $C/admin-data"
+expect_call "exec -T postgres pg_dump"
+expect_recorded "--result ok"
+end_case
+
 new_case "refuses a backup.env that would run a command"
 printf 'BACKUP_REPO=/x;touch${IFS}%s/pwned\nBACKUP_KEYS_REPO=/y\n' "$C" > "$H/deploy/.state/backup.env"
 run backup.sh
@@ -359,6 +388,46 @@ expect_rc 0
 expect_out "all green"
 expect_out "Postgres is not reachable on port 5432"
 expect_out "signed-out requests are refused"
+end_case
+
+# 9 December: once the update had moved the files into Admin, verify.sh never read Admin.
+new_case "all green with every setting in Admin and no settings files at all (ADR 0035)"
+# An AdGuard elsewhere: nothing answers on any port here, DNS included.
+printf '#!/usr/bin/env bash\nexit 1\n' > "$C/probe"
+chmod +x "$C/probe"
+rm -f "$H/deploy/.state/network.env" "$H/deploy/.state/adguard.env"
+run verify.sh FT_PORT_PROBE="$C/probe" "SHIM_ADMIN_ENV=LAN_IP=192.0.2.10
+ADGUARD_MODE=external
+ADGUARD_URL=http://192.0.2.53:3000
+ADGUARD_USER=familytime
+ADGUARD_CA=0
+ADGUARD_ALLOW_UNTESTED=0"
+expect_rc 0
+expect_out "all green"
+expect_out "AdGuard runs elsewhere on the home network \(http://192.0.2.53:3000\)"
+expect_call "cli.js deploy-settings"
+# Read once, not once per check.
+[ "$(grep -c "cli.js deploy-settings" "$C/calls.log")" = 1 ] || fail_check "Admin was read $(grep -c "cli.js deploy-settings" "$C/calls.log") times"
+end_case
+
+new_case "with no settings files, any script's compose() reads Admin by itself"
+rm -f "$H/deploy/.state/network.env" "$H/deploy/.state/adguard.env"
+printf '%s\n' '. scripts/lib/deploy-lib.sh' 'IMAGE_TAG=abc123def456 compose ps --status running -q postgres' > "$H/scripts/zz-compose.sh"
+run zz-compose.sh "SHIM_ADMIN_ENV=LAN_IP=192.0.2.10
+ADGUARD_MODE=external
+ADGUARD_URL=http://192.0.2.53:3000
+ADGUARD_USER=familytime"
+expect_rc 0
+expect_call "cli.js deploy-settings"
+expect_call "compose -f deploy/compose.yml ps --status running -q postgres"
+end_case
+
+new_case "when Admin cannot be read, the message says why"
+rm -f "$H/deploy/.state/network.env" "$H/deploy/.state/adguard.env"
+printf '%s\n' '. scripts/lib/deploy-lib.sh' 'IMAGE_TAG=abc123def456 compose ps' > "$H/scripts/zz-compose.sh"
+run zz-compose.sh SHIM_FAIL=adminread
+expect_rc 1
+expect_out "doesn't know which AdGuard Home to use yet.* Admin could not be read: reading Admin through family-time:abc123def456 failed: Error response from daemon: no such image"
 end_case
 
 new_case "with an AdGuard elsewhere, no DNS on this server is expected"

@@ -45,6 +45,8 @@ done
 export IMAGE_TAG
 IMAGE_TAG=$(state_read current)
 IMAGE_TAG=${IMAGE_TAG:-none}
+# The settings live in Admin now (ADR 0035): read once, for every compose call below.
+admin_settings_read "$IMAGE_TAG"
 
 section() { printf '\n===== %s\n' "$*"; }
 

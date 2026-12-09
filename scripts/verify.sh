@@ -35,6 +35,10 @@ export IMAGE_TAG
 [ -n "$IMAGE_TAG" ] || { echo "verify.sh: nothing is deployed yet. Run ./scripts/update.sh first." >&2; exit 2; }
 # shellcheck source=/dev/null
 [ -f deploy/.state/network.env ] && . deploy/.state/network.env
+# The settings live in Admin now (ADR 0035): read once, here, for every check below.
+admin_settings_read "$IMAGE_TAG"
+admin_overlay LAN_IP KIOSK_HOST_PORT
+[ -n "$FT_ADMIN_PROBLEM" ] && printf '  note  %s\n' "$FT_ADMIN_PROBLEM"
 lan=${LAN_IP:-127.0.0.1}
 
 # A tiny HTTP client inside the api container: status and body, or nothing when there is no answer.

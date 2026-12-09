@@ -12,8 +12,16 @@ for i in "${!args[@]}"; do [ "${args[$i]}" = --target ] && target=${args[$((i + 
 has() { [[ " $* " == *" $1 "* ]]; }
 
 case " $* " in
-  *" cat config "*) [ -f "$repo/config" ]; exit $? ;;
-  *" init "*) mkdir -p "$repo" && touch "$repo/config"; exit 0 ;;
+  # As restic 0.20 answers: `wrongpw` for a repository that is there but will not open, `initfail`
+  # for one that cannot be made.
+  *" cat config "*)
+    if fails wrongpw; then echo "Fatal: wrong password or no key found" >&2; exit 1; fi
+    [ -f "$repo/config" ] && exit 0
+    printf 'Fatal: repository does not exist: unable to open config file: stat %s/config: no such file or directory\nIs there a repository at the following location?\n%s\n' "$repo" "$repo" >&2
+    exit 10 ;;
+  *" init "*)
+    if fails initfail; then echo "Fatal: create repository at $repo failed: mkdir $repo: permission denied" >&2; exit 1; fi
+    mkdir -p "$repo" && touch "$repo/config"; exit 0 ;;
   *" backup --json "*) fails snapshot && exit 1; echo '{"message_type":"status"}'; echo '{"message_type":"summary","snapshot_id":"abcdef1234567890abcdef"}'; exit 0 ;;
   # The keys snapshot (ADR 0035): what backup.env it holds, and never the keys repository's password.
   *" backup --tag keys "*)

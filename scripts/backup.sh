@@ -75,7 +75,7 @@ else
   BACKUP_REPO="" BACKUP_KEYS_REPO=""
 fi
 admin_overlay BACKUP_REPO BACKUP_KEYS_REPO
-[ -n "$BACKUP_REPO" ] && [ -n "$BACKUP_KEYS_REPO" ] || { say "Family time doesn't know where to keep backups yet. Set both repositories in Admin, under Backups (docs/setup/backup.md)"; exit 10; }
+[ -n "$BACKUP_REPO" ] && [ -n "$BACKUP_KEYS_REPO" ] || { say "Family time doesn't know where to keep backups yet. Set both repositories in Admin, under Backups (docs/setup/backup.md).${FT_ADMIN_PROBLEM:+ Admin could not be read: $FT_ADMIN_PROBLEM}"; exit 10; }
 
 # 1 lock: never during a deploy, never two at once.
 mkdir -p .deploy
@@ -86,9 +86,22 @@ locked=1
 data() { restic -r "$BACKUP_REPO" --password-file secrets/restic_password "$@"; }
 keys() { restic -r "$BACKUP_KEYS_REPO" --password-file "$PWD/secrets/restic_keys_password" "$@"; }
 
-# The first run makes the repositories.
-data cat config >/dev/null 2>&1 || data init >/dev/null || fail 32 "could not make the data repository. Check where backups go, in Admin, under Backups"
-keys cat config >/dev/null 2>&1 || keys init >/dev/null || fail 32 "could not make the keys repository. Check where backups go, in Admin, under Backups"
+# The first run makes the repositories. Only when restic says there is none: a repository that is
+# there but will not open (a wrong password, a lock, no permission) is reported in restic's own
+# words, never "made" again over the top (9 December: the reason was hidden).
+# `|| true`: on empty input grep finds nothing and fails, which set -e and pipefail turn into a silent stop.
+restic_words() { printf '%s' "$1" | tr -cd '[:print:]\n' | { grep -v '^ *$' || true; } | tail -n 3 | tr '\n' ' ' | cut -c1-300; }
+ready_repo() {
+  local which=$1 fn=$2 where=$3 err
+  err=$("$fn" cat config 2>&1 >/dev/null) && return 0
+  if [[ "$err" == *"does not exist"* || "$err" == *"Is there a repository at the following location"* || "$err" == *"no such file or directory"* ]]; then
+    err=$("$fn" init 2>&1 >/dev/null) && { say "made the $which repository at $where"; return 0; }
+    fail 32 "could not make the $which repository at $where: restic said: $(restic_words "$err")"
+  fi
+  fail 32 "the $which repository at $where is there but will not open: restic said: $(restic_words "$err")"
+}
+ready_repo data data "$BACKUP_REPO"
+ready_repo keys keys "$BACKUP_KEYS_REPO"
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
@@ -96,7 +109,12 @@ chmod 700 "$STAGE"
 
 # 2 the database
 say "1/5 dumping the database"
-[ -n "$(compose ps --status running -q postgres 2>/dev/null)" ] || fail 30 "the database is not running. Run ./scripts/update.sh"
+pg_err=$(mktemp)
+pg_running=$(compose ps --status running -q postgres 2>"$pg_err" || true)
+pg_why=$(restic_words "$(cat "$pg_err")")
+rm -f "$pg_err"
+# What Compose itself said, when it said anything: "not running" alone hid the reason (9 December).
+[ -n "$pg_running" ] || fail 30 "the database is not running, or could not be asked${pg_why:+: $pg_why}. Run ./scripts/update.sh"
 compose exec -T postgres pg_dump -U family_time -d family_time --format=custom > "$STAGE/family_time.dump" || fail 30 "pg_dump failed"
 size=$(wc -c < "$STAGE/family_time.dump")
 [ "$size" -ge "$MIN_DUMP_BYTES" ] || fail 30 "the dump is only $size bytes, smaller than $MIN_DUMP_BYTES, so it is probably incomplete"

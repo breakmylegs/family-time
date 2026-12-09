@@ -113,10 +113,10 @@ ADMIN_LINE='^(LAN_IP=[0-9]{1,3}(\.[0-9]{1,3}){3}|KIOSK_HOST_PORT=[0-9]{4,5}|ADGU
 # admin_settings_read TAG: what Admin holds, through TAG's image, while Postgres runs. Nothing, and no
 # error, before there is a household, Postgres or an image that knows the command.
 admin_settings_read() {
-  local tag=$1 out line
-  FT_ADMIN_ENV=""
-  export FT_ADMIN_ENV
-  [ -n "$tag" ] && [ "$tag" != none ] || return 0
+  local tag=$1 out line err
+  FT_ADMIN_ENV="" FT_ADMIN_PROBLEM="" FT_ADMIN_READ=1
+  export FT_ADMIN_ENV FT_ADMIN_PROBLEM FT_ADMIN_READ
+  [ -n "$tag" ] && [ "$tag" != none ] || { FT_ADMIN_PROBLEM="nothing is deployed yet"; return 0; }
   # Not through compose(): with the settings files gone, compose.yml's required variables are only
   # known from Admin, which is what this reads. Placeholders stand in for any still unset. This only
   # starts the CLI to read the database: it publishes no port and never reaches AdGuard.
@@ -124,8 +124,24 @@ admin_settings_read() {
     LAN_IP=${LAN_IP:-127.0.0.1} ADGUARD_MODE=${ADGUARD_MODE:-external} ADGUARD_URL=${ADGUARD_URL:-http://127.0.0.1} \
       ADGUARD_USER=${ADGUARD_USER:-familytime} IMAGE_TAG=$tag docker compose -f deploy/compose.yml "$@"
   }
-  [ -n "$(rd ps --status running -q postgres 2>/dev/null)" ] || return 0
-  out=$(rd run --rm --no-deps -T api node apps/api/dist/cli.js deploy-settings < /dev/null 2>/dev/null) || return 0
+  # Why it could not be read is kept, so whatever then needs Admin can say so, not just that it is
+  # missing. Only plain characters, and not many.
+  # `|| true`: on empty input grep finds nothing and fails, which a caller's set -e would turn into a silent stop.
+  plain() { printf '%s' "$1" | tr -cd '[:print:]\n' | { grep -v '^ *$' || true; } | tail -n 3 | tr '\n' ' ' | cut -c1-300; }
+  err=$(mktemp)
+  out=$(rd ps --status running -q postgres 2>"$err") || true
+  if [ -z "$out" ]; then
+    FT_ADMIN_PROBLEM="Postgres is not running, so Admin could not be read${err:+ ($(plain "$(cat "$err")"))}"
+    rm -f "$err"
+    return 0
+  fi
+  if ! out=$(rd run --rm --no-deps -T api node apps/api/dist/cli.js deploy-settings < /dev/null 2>"$err"); then
+    FT_ADMIN_PROBLEM="reading Admin through family-time:$tag failed: $(plain "$(cat "$err")")"
+    rm -f "$err"
+    return 0
+  fi
+  rm -f "$err"
+  [ -n "$out" ] || FT_ADMIN_PROBLEM="Admin answered, but has nothing set yet"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     if [[ "$line" =~ $ADMIN_LINE ]]; then
@@ -283,6 +299,9 @@ adguard_check() {
 # the owner made one; the AdGuard choice from adguard.env, which adds the adguard-bundled profile.
 compose() {
   (
+    # Admin is where the settings live (ADR 0035). A script that never read it reads it here, so no
+    # script can go without: verify.sh and measure.sh did, once the files had gone (9 December).
+    [ -n "${FT_ADMIN_READ:-}" ] || admin_settings_read "${IMAGE_TAG:-$(state_read current)}"
     for env in deploy/.state/network.env deploy/.state/ledger.env; do
       [ -f "$env" ] || continue
     # Only the settings each is for, checked before the shell reads them, so neither can run a
@@ -305,7 +324,7 @@ compose() {
     admin_profiles
     local rc=0
     load_adguard_env || rc=$?
-    [ "$rc" = 1 ] && { echo "Family time doesn't know which AdGuard Home to use yet: set it in Admin, under Blocking, or run ./scripts/init.sh (docs/setup/network.md)." >&2; exit 1; }
+    [ "$rc" = 1 ] && { echo "Family time doesn't know which AdGuard Home to use yet: set it in Admin, under Blocking, or run ./scripts/init.sh (docs/setup/network.md).${FT_ADMIN_PROBLEM:+ Admin could not be read: $FT_ADMIN_PROBLEM}" >&2; exit 1; }
     [ "$rc" = 0 ] || exit 1
     export ADGUARD_MODE ADGUARD_URL ADGUARD_USER ADGUARD_ALLOW_UNTESTED ADGUARD_CA_FILE
     if [ "$ADGUARD_MODE" = bundled ]; then
