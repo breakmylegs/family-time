@@ -51,6 +51,8 @@ check() {
 # shellcheck source=lib/deploy-lib.sh
 . scripts/lib/deploy-lib.sh
 export IMAGE_TAG=$current
+# Settings set in Admin (ADR 0035), as update.sh read them: the server's address, for one.
+admin_settings_read "$current"
 version=$(compose exec -T api node -e \
   "fetch('http://127.0.0.1:3000/version').then(r=>r.text()).then(t=>process.stdout.write(t))" 2>/dev/null || true)
 ready=$(compose exec -T api node -e \

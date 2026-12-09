@@ -18,10 +18,9 @@ free -h
    ./scripts/init.sh
    ```
 
-2. Tell the stack to use it, then deploy as usual:
+2. In Admin, under Points and pocket money, choose "The database, and the Besu ledger". Then deploy as usual:
 
    ```bash
-   printf 'LEDGER_ADAPTER=besu\nCOMPOSE_PROFILES=ledger-besu\n' > deploy/.state/ledger.env
    ./scripts/update.sh
    ```
 
@@ -62,8 +61,9 @@ Paste what happened into the build chat first: this is a step we take together.
 
 ## Switch it off
 
+In Admin, under Points and pocket money, choose "Family time's database". Then:
+
 ```bash
-rm deploy/.state/ledger.env
 ./scripts/update.sh
 ```
 

@@ -402,6 +402,52 @@ case_43() {
   end_case
 }
 
+ALL_ADGUARD="ADGUARD_MODE=external
+ADGUARD_URL=http://192.0.2.53:3000
+ADGUARD_USER=familytime
+ADGUARD_CA=0
+ADGUARD_ALLOW_UNTESTED=0"
+
+case_44() {
+  new_case "after a good deploy the old settings files move into Admin, and go once all of each is there (ADR 0035)"
+  run_update "SHIM_ADMIN_AFTER=LAN_IP=192.0.2.10
+$ALL_ADGUARD"
+  expect_rc 0
+  grep -q "^LAN_IP=192.0.2.10$" "$C/calls.log.import" 2>/dev/null || fail_check "network.env was not handed over: $(cat "$C/calls.log.import" 2>/dev/null)"
+  grep -q "^ADGUARD_URL=http://192.0.2.53:3000$" "$C/calls.log.import" 2>/dev/null || fail_check "adguard.env was not handed over"
+  expect_later "up -d api worker" "cli.js admin-import"
+  [ ! -e "$H/deploy/.state/network.env" ] || fail_check "network.env was not removed"
+  [ ! -e "$H/deploy/.state/adguard.env" ] || fail_check "adguard.env was not removed"
+  expect_out "deploy/.state/network.env is now in Admin, so it was removed"
+  expect_state current "$(head12 "$H")"
+  end_case
+}
+
+case_45() {
+  new_case "a file is kept while any line of it could not move into Admin, and the log names it"
+  run_update "SHIM_ADMIN_AFTER=LAN_IP=192.0.2.10
+ADGUARD_MODE=external
+ADGUARD_URL=http://192.0.2.53:3000"
+  expect_rc 0
+  [ ! -e "$H/deploy/.state/network.env" ] || fail_check "network.env was not removed"
+  [ -s "$H/deploy/.state/adguard.env" ] || fail_check "adguard.env was removed with ADGUARD_USER not in Admin"
+  expect_out "kept deploy/.state/adguard.env: ADGUARD_USER could not be moved into Admin"
+  end_case
+}
+
+case_46() {
+  new_case "with everything in Admin, an update needs no settings files at all"
+  old=$(head12 "$H"); set_deployed "$old"
+  rm -f "$H/deploy/.state/network.env" "$H/deploy/.state/adguard.env"
+  push_commit
+  run_update SHIM_PG_RUNNING=1 "SHIM_ADMIN_ENV=LAN_IP=192.0.2.10
+$ALL_ADGUARD"
+  expect_rc 0
+  expect_call "curl .*http://192.0.2.53:3000/control/status"
+  grep -q "^LAN_IP=192.0.2.10 " "$C/calls.log.env" 2>/dev/null || fail_check "the app was not started with Admin's address"
+  end_case
+}
+
 case_5() {
   new_case "a dump that cannot be read back stops before migrating, and is deleted"
   set_deployed "aaaaaaaaaaaa"
@@ -649,7 +695,7 @@ case_34() {
   end_case
 }
 
-ALL_CASES=$(seq 1 43)
+ALL_CASES=$(seq 1 46)
 # FT_CASES="6 7 8" runs only those cases. On the Windows laptop a full run can exhaust the process
 # table, so run it there in batches; on Linux run all of them.
 SELECTED=${FT_CASES:-$ALL_CASES}

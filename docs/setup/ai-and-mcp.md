@@ -30,11 +30,9 @@ The key is shown only as its last four characters from then on. To replace it, p
 
 If you have no Ollama of your own, Family time can run one beside the rest. It needs memory: a small model such as `llama3.2` uses about 3 GB while it answers, and it is unloaded after five idle minutes. On a Pi 5 with 8 GB, don't run it alongside the Besu ledger.
 
-1. On the server, add `ai-local` to the profiles in `deploy/.state/ledger.env` (create the file if it isn't there):
+1. In Admin, under AI and connected apps, set "Run AI on this server" to Yes. Then, on the server:
 
    ```bash
-   echo 'COMPOSE_PROFILES=ai-local' >> deploy/.state/ledger.env              # with the Postgres ledger
-   # or, with the Besu ledger, change its line to COMPOSE_PROFILES=ledger-besu,ai-local
    ./scripts/update.sh
    ./scripts/ft.sh ollama-pull llama3.2
    ```

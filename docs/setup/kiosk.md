@@ -2,7 +2,7 @@
 
 The kiosk is your child's own screen: an old Amazon Fire tablet running Fully Kiosk Browser, showing Family time's kiosk page from your home server. It only works on your home Wi-Fi.
 
-You need: the tablet, a Fully Kiosk PLUS licence (a one-off payment, needed for kiosk mode and the camera), and your server's LAN address (the `LAN_IP` in `deploy/.state/network.env`).
+You need: the tablet, a Fully Kiosk PLUS licence (a one-off payment, needed for kiosk mode and the camera), and your server's address for kiosks (in Admin, under Network and addresses).
 
 ## 1. Install Fully Kiosk Browser
 
@@ -56,13 +56,9 @@ When more than one child uses the tablet, the kiosk asks "Who's here?". To keep 
 
 ## When the tablet reaches the kiosk through something else
 
-`LAN_IP` is where the kiosk is published. Sometimes the tablet can't open that address directly: for example, the server is somewhere else, and a reverse proxy at home forwards to it over a VPN. Then put the address the tablet should open in `deploy/.state/network.env`:
+The server's address for kiosks (Admin, Network and addresses) is where the kiosk is published. Sometimes the tablet can't open that address directly: for example, the server is somewhere else, and a reverse proxy at home forwards to it over a VPN. Then set the address the tablet should open in Admin, under Kiosks, "Address for kiosk tablets", for example `http://192.168.1.21:8180`.
 
-```
-KIOSK_PUBLIC_URL=http://192.168.1.21:8180
-```
-
-Settings then shows that address next to the pairing code, and the kiosk answers to it as well as to `LAN_IP`. So the proxy can pass on either `Host`. The practice kiosk has the same setting, `PRACTICE_KIOSK_PUBLIC_URL`, in `deploy/.state/practice.env`. Run `./scripts/update.sh` after changing either file (ADR 0034).
+Settings then shows that address next to the pairing code, and the kiosk answers to it as well as to the published one, within 15 seconds. So the proxy can pass on either `Host`. The practice kiosk has the same setting, under Practice family (ADR 0034, ADR 0035).
 
 ## If something is wrong
 

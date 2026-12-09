@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { pendingPractice, recordPractice } from '../src/admin/practice.js';
-import { adminValue, deploySettings, setAdminValue, SETTINGS } from '../src/admin/registry.js';
+import { adminValue, deploySettings, importAdminSettings, setAdminValue, SETTINGS } from '../src/admin/registry.js';
 import { buildKioskServer } from '../src/kiosk/server.js';
 import { postgresLedger } from '@family-time/ledger';
 import { seedHousehold, seedPerson, signedIn } from './accounts.js';
@@ -186,6 +186,36 @@ describe('what update.sh, ft.sh and Docker need (deploy-settings)', () => {
       'PRACTICE_ORIGIN=https://practice.example.com',
       'PRACTICE_KIOSK_PUBLIC_URL=http://192.0.2.21:8181',
     ]);
+  });
+
+  it("moves the server's old settings files into Admin, never over what the owner set there", async () => {
+    const { h, householdId } = await setUp();
+    const now = new Date();
+    await setAdminValue(h.handle.db, householdId, 'adguard_url', 'https://192.0.2.99', now);
+    const filled = await importAdminSettings(
+      h.handle.db,
+      householdId,
+      [
+        'LAN_IP=198.51.100.7',
+        'KIOSK_PUBLIC_URL=http://192.0.2.21:8180',
+        'ADGUARD_MODE=external',
+        'ADGUARD_URL=http://192.0.2.53:3000/',
+        'ADGUARD_USER=family@time',
+        'ADGUARD_CA=0',
+        'LEDGER_ADAPTER=postgres',
+        'COMPOSE_PROFILES=ledger-besu,ai-local',
+        'BACKUP_REPO=/var/backups/family-time/data',
+        'KIOSK_HOST_PORT=80',
+        '# a comment',
+        'NOT_A_SETTING=1',
+      ],
+      now,
+    );
+    // The owner's AdGuard address stays; a port Admin would refuse is not moved, so its file stays.
+    expect(filled.sort()).toEqual(['adguard_ca', 'adguard_mode', 'adguard_user', 'backup_repo', 'kiosk_public_url', 'lan_ip', 'ledger_adapter', 'local_ai'].sort());
+    expect((await adminValue(h.handle.db, householdId, 'adguard_url', {})).value).toBe('https://192.0.2.99');
+    expect((await adminValue(h.handle.db, householdId, 'local_ai', {})).value).toBe('1');
+    expect(await deploySettings(h.handle.db, householdId)).not.toContain('KIOSK_HOST_PORT=80');
   });
 
   it('gives where backups go, and refuses anything backup.sh would not take', async () => {

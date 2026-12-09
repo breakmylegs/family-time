@@ -5,7 +5,7 @@ import type { ChildStatus } from '@family-time/schemas';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { pendingPractice, PracticeState, recordPractice } from './admin/practice.js';
-import { deploySettings } from './admin/registry.js';
+import { deploySettings, importAdminSettings } from './admin/registry.js';
 import { audit } from './audit.js';
 import { theHousehold } from './settings.js';
 import { CliError, ownerInvite, recoveryLink } from './cli/commands.js';
@@ -320,6 +320,17 @@ async function run(db: Db, command: string, args: ReturnType<typeof flags>): Pro
       const state = PracticeState.omit({ at: true }).parse(JSON.parse(await stdinText()));
       await recordPractice(db, household.id, state, now);
       await audit(db, { householdId: household.id, actor: { label: 'practice' }, action: `practice.${state.status}`, after: { until: state.until ?? null, problem: state.problem ?? null } });
+      return 0;
+    }
+    case 'admin-import': {
+      // For update.sh (ADR 0035): the server's old settings files, as NAME=value lines on standard
+      // input, moved into Admin where not already set there. Prints what it filled.
+      const household = await theHousehold(db);
+      if (!household) throw new CliError('No family yet: nothing to move into Admin.');
+      const lines = (await stdinText()).split('\n');
+      const filled = await importAdminSettings(db, household.id, lines, now);
+      await audit(db, { householdId: household.id, actor: { label: 'update' }, action: 'admin.imported', after: { settings: filled } });
+      console.log(filled.length ? `moved into Admin: ${filled.join(' ')}` : 'nothing to move into Admin');
       return 0;
     }
     case 'deploy-settings': {

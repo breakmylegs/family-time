@@ -209,9 +209,20 @@ expect_rc 0
 expect_call "compose -p family-time-restore -f deploy/compose.restore.yml up -d --wait postgres"
 expect_call "pg_restore -U family_time -d family_time --no-owner --exit-on-error /restore/family_time.dump"
 expect_call "compose -p family-time-restore -f deploy/compose.restore.yml down -v"
-expect_no_call "compose -f deploy/compose.yml"
+# Nothing live is changed. The only calls on the live project read where the backups are (ADR 0035).
+expect_no_call "compose -f deploy/compose.yml (up|stop|start|down|restart|exec)"
+grep "compose -f deploy/compose.yml run" "$C/calls.log" | grep -qv "cli.js deploy-settings" && fail_check "the drill ran something else on the live project"
 expect_out "drill passed"
 expect_out "AdGuard's settings: readable"
+end_case
+
+new_case "the drill finds the backups through Admin when there is no backup.env"
+rm "$H/deploy/.state/backup.env"
+run restore.sh SHIM_MIGRATIONS=12 "SHIM_ADMIN_ENV=BACKUP_REPO=$C/repo-data
+BACKUP_KEYS_REPO=$C/repo-keys"
+expect_rc 0
+expect_call "restic -r $C/repo-data .* restore latest"
+expect_out "drill passed"
 end_case
 
 new_case "the drill passes on a backup with no AdGuard copy, and says where AdGuard is kept"

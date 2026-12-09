@@ -126,8 +126,8 @@ deploy() {
   [ -z "$(git status --porcelain --untracked-files=no)" ] || fail "$EXIT_PREFLIGHT" "the checkout has local changes. Deploy only what is on origin: git status"
   [ -s secrets/postgres_password ] || fail "$EXIT_PREFLIGHT" "secrets are missing. Run ./scripts/init.sh first"
   # Added in later versions; init.sh is safe to run again and only adds what is missing.
-  [ -s secrets/adguard_password ] && [ -s deploy/.state/network.env ] && [ -s secrets/vapid_private.pem ] && [ -s secrets/vapid_public.txt ] && [ -s secrets/ledger_signer_key ] && [ -s secrets/besu_node_key ] && [ -s secrets/master_key ] \
-    || fail "$EXIT_PREFLIGHT" "this version needs new setup (the AdGuard password, the LAN address, the alerts keys, the ledger keys and the master key). Run ./scripts/init.sh again"
+  [ -s secrets/adguard_password ] && [ -s secrets/vapid_private.pem ] && [ -s secrets/vapid_public.txt ] && [ -s secrets/ledger_signer_key ] && [ -s secrets/besu_node_key ] && [ -s secrets/master_key ] \
+    || fail "$EXIT_PREFLIGHT" "this version needs new setup (the AdGuard password, the alerts keys, the ledger keys and the master key). Run ./scripts/init.sh again"
   # Owner sign-in through a sign-in service is optional: an empty secret file is off, and Compose needs the file.
   [ -e secrets/oidc_client_secret ] || (umask 077 && : > secrets/oidc_client_secret)
   # The same for AdGuard's certificate, used only when the owner trusts a self-signed one.
@@ -136,6 +136,10 @@ deploy() {
   # the files in deploy/.state, which stay only as the fallback.
   admin_settings_read "$(state_read current)"
   [ -n "$FT_ADMIN_ENV" ] && log "settings from Admin: $(printf '%s' "$FT_ADMIN_ENV" | cut -d= -f1 | tr '\n' ' ')"
+  # The address the kiosk is published on: from Admin, or init.sh's network.env before the first
+  # deploy has moved it there.
+  [ -s deploy/.state/network.env ] || admin_has LAN_IP \
+    || fail "$EXIT_PREFLIGHT" "Family time doesn't know the server's address for kiosks. Set it in Admin, under Network and addresses, or on a new server run ./scripts/init.sh"
   # Which AdGuard (ADR 0022): the household's own on the home network, or the bundled one.
   local ag_rc=0 ag_says
   load_adguard_env 2>"$FT_LOG.adguard" || ag_rc=$?
@@ -299,6 +303,8 @@ deploy() {
   state_write current "$tag"
   state_write image.env "IMAGE_TAG=$tag"
   prune "$tag" "$(state_read previous)"
+  # The old settings files, into Admin (ADR 0035), now the new version is up and answering.
+  admin_import_files "$tag"
   log "deployed $tag"
 }
 

@@ -108,7 +108,7 @@ load_adguard_env() {
 # Read once through the deployed image's CLI, checked line by line against the same shapes the state
 # files must have, then kept in FT_ADMIN_ENV (exported, so ft.sh's practice.sh sees it too). They are
 # laid over the files' values, so Admin wins and the files are only the fallback. Never written to disk.
-ADMIN_LINE='^(LAN_IP=[0-9]{1,3}(\.[0-9]{1,3}){3}|KIOSK_HOST_PORT=[0-9]{4,5}|ADGUARD_MODE=(external|bundled)|ADGUARD_URL=https?://[A-Za-z0-9.-]+(:[0-9]{2,5})?|ADGUARD_USER=[A-Za-z0-9._-]{1,64}|ADGUARD_CA=[01]|ADGUARD_ALLOW_UNTESTED=[01]|PRACTICE_ORIGIN=https://[a-z0-9.-]+(:[0-9]{1,5})?|PRACTICE_KIOSK_PORT=[0-9]{4,5}|PRACTICE_KIOSK_PUBLIC_URL=http://[A-Za-z0-9.-]+(:[0-9]{2,5})?|LEDGER_ADAPTER=(postgres|besu)|FT_PROFILE_BESU=[01]|FT_PROFILE_AI=[01]|ADGUARD_PASSWORD_IN_ADMIN=1|BACKUP_REPO=[A-Za-z0-9_./:@%+=-]+|BACKUP_KEYS_REPO=[A-Za-z0-9_./:@%+=-]+)$'
+ADMIN_LINE='^(LAN_IP=[0-9]{1,3}(\.[0-9]{1,3}){3}|KIOSK_HOST_PORT=[0-9]{4,5}|ADGUARD_MODE=(external|bundled)|ADGUARD_URL=https?://[A-Za-z0-9.-]+(:[0-9]{2,5})?|ADGUARD_USER=[A-Za-z0-9._@-]{1,64}|ADGUARD_CA=[01]|ADGUARD_ALLOW_UNTESTED=[01]|PRACTICE_ORIGIN=https://[a-z0-9.-]+(:[0-9]{1,5})?|PRACTICE_KIOSK_PORT=[0-9]{4,5}|PRACTICE_KIOSK_PUBLIC_URL=http://[A-Za-z0-9.-]+(:[0-9]{2,5})?|LEDGER_ADAPTER=(postgres|besu)|FT_PROFILE_BESU=[01]|FT_PROFILE_AI=[01]|ADGUARD_PASSWORD_IN_ADMIN=1|KIOSK_PUBLIC_URL=http://[A-Za-z0-9.-]+(:[0-9]{2,5})?|BACKUP_REPO=[A-Za-z0-9_./:@%+=-]+|BACKUP_KEYS_REPO=[A-Za-z0-9_./:@%+=-]+)$'
 
 # admin_settings_read TAG: what Admin holds, through TAG's image, while Postgres runs. Nothing, and no
 # error, before there is a household, Postgres or an image that knows the command.
@@ -117,8 +117,15 @@ admin_settings_read() {
   FT_ADMIN_ENV=""
   export FT_ADMIN_ENV
   [ -n "$tag" ] && [ "$tag" != none ] || return 0
-  [ -n "$(IMAGE_TAG=$tag compose ps --status running -q postgres 2>/dev/null)" ] || return 0
-  out=$(IMAGE_TAG=$tag compose run --rm --no-deps -T api node apps/api/dist/cli.js deploy-settings < /dev/null 2>/dev/null) || return 0
+  # Not through compose(): with the settings files gone, compose.yml's required variables are only
+  # known from Admin, which is what this reads. Placeholders stand in for any still unset. This only
+  # starts the CLI to read the database: it publishes no port and never reaches AdGuard.
+  rd() {
+    LAN_IP=${LAN_IP:-127.0.0.1} ADGUARD_MODE=${ADGUARD_MODE:-external} ADGUARD_URL=${ADGUARD_URL:-http://127.0.0.1} \
+      ADGUARD_USER=${ADGUARD_USER:-familytime} IMAGE_TAG=$tag docker compose -f deploy/compose.yml "$@"
+  }
+  [ -n "$(rd ps --status running -q postgres 2>/dev/null)" ] || return 0
+  out=$(rd run --rm --no-deps -T api node apps/api/dist/cli.js deploy-settings < /dev/null 2>/dev/null) || return 0
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     if [[ "$line" =~ $ADMIN_LINE ]]; then
@@ -160,6 +167,41 @@ admin_profiles() {
   p=${p%,}
   COMPOSE_PROFILES=$p
   export COMPOSE_PROFILES
+}
+
+# admin_import_files TAG: after a good deploy, the old settings files in deploy/.state move into
+# Admin through TAG's image (ADR 0035), where Admin does not already have them. A file is removed
+# only once every line in it is in Admin; one that could not move stays, and the log says which.
+# init.sh still writes them for a brand new server's first deploy, which has no database to ask.
+admin_import_files() {
+  local tag=$1 f files=() lines="" out now_set line name ok missing
+  for f in network adguard ledger practice backup; do
+    [ -s "deploy/.state/$f.env" ] && files+=("$f")
+  done
+  [ "${#files[@]}" -gt 0 ] || return 0
+  for f in "${files[@]}"; do lines+="$(grep -Ev '^(#|$)' "deploy/.state/$f.env")"$'\n'; done
+  if ! out=$(printf '%s' "$lines" | IMAGE_TAG=$tag compose run --rm --no-deps -T api node apps/api/dist/cli.js admin-import 2>&1); then
+    log "could not move the settings files into Admin, so they stay for now: ${out:0:300}"
+    return 0
+  fi
+  log "$out"
+  now_set=$(IMAGE_TAG=$tag compose run --rm --no-deps -T api node apps/api/dist/cli.js deploy-settings < /dev/null 2>/dev/null) || return 0
+  for f in "${files[@]}"; do
+    ok=1 missing=""
+    while IFS= read -r line || [ -n "$line" ]; do
+      name=${line%%=*}
+      [ -n "$name" ] && [[ "$name" != \#* ]] || continue
+      # The profiles stand for Besu and local AI, which Admin holds as their own switches.
+      [ "$name" = COMPOSE_PROFILES ] && name=FT_PROFILE_AI
+      if [[ $'\n'"$now_set" != *$'\n'"$name="* ]]; then ok=0; missing=$name; break; fi
+    done < "deploy/.state/$f.env"
+    if [ "$ok" = 1 ]; then
+      rm -f "deploy/.state/$f.env"
+      log "deploy/.state/$f.env is now in Admin, so it was removed"
+    else
+      log "kept deploy/.state/$f.env: $missing could not be moved into Admin. Set it there, and the file goes at the next update"
+    fi
+  done
 }
 
 # effective_profiles: the profiles in force, those in deploy/.state/ledger.env with Admin's laid over.
@@ -259,7 +301,7 @@ compose() {
       set +a
     done
     # What the owner set in Admin wins over the files (ADR 0035).
-    admin_overlay LAN_IP KIOSK_HOST_PORT LEDGER_ADAPTER
+    admin_overlay LAN_IP KIOSK_HOST_PORT LEDGER_ADAPTER KIOSK_PUBLIC_URL
     admin_profiles
     local rc=0
     load_adguard_env || rc=$?

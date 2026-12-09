@@ -108,6 +108,7 @@ export const SETTINGS: SettingDef[] = [
     schema: HttpAddress,
     fromServer: (env) => env.KIOSK_PUBLIC_URL || undefined,
     fallback: null,
+    deployVar: 'KIOSK_PUBLIC_URL',
   },
   {
     key: 'trusted_proxy_hops',
@@ -193,7 +194,7 @@ export const SETTINGS: SettingDef[] = [
     input: 'text',
     placeholder: 'familytime',
     applies: 'next-update',
-    schema: z.string({ message: 'Use letters, numbers, dots, dashes or underscores.' }).trim().regex(/^[A-Za-z0-9._-]{1,64}$/, 'Use letters, numbers, dots, dashes or underscores.'),
+    schema: z.string({ message: 'Use letters, numbers, dots, dashes, underscores or @.' }).trim().regex(/^[A-Za-z0-9._@-]{1,64}$/, 'Use letters, numbers, dots, dashes, underscores or @.'),
     fromServer: (env) => env.ADGUARD_USER || undefined,
     fallback: null,
     deployVar: 'ADGUARD_USER',
@@ -349,6 +350,38 @@ export async function deploySettings(db: Db, householdId: string): Promise<strin
     else lines.push(`${def.deployVar}=${String(v.value)}`);
   }
   return lines;
+}
+
+/**
+ * The server's old settings files, moved into Admin (ADR 0035): `NAME=value` lines as the files hold
+ * them. Only settings not already set in Admin are filled, so the owner's choices always win, and
+ * each value passes its setting's own check, as if typed. Returns the settings it filled.
+ */
+export async function importAdminSettings(db: Db, householdId: string, lines: string[], now: Date): Promise<string[]> {
+  const byVar = new Map<string, string>();
+  for (const def of SETTINGS) if (def.deployVar) byVar.set(def.deployVar, def.key);
+  byVar.set('KIOSK_PUBLIC_URL', 'kiosk_public_url');
+  byVar.set('LEDGER_ADAPTER', 'ledger_adapter');
+  const values = new Map<string, string>();
+  for (const line of lines) {
+    const eq = line.indexOf('=');
+    if (eq < 1) continue;
+    const name = line.slice(0, eq).trim();
+    const value = line.slice(eq + 1).trim();
+    if (name === 'COMPOSE_PROFILES') {
+      values.set('local_ai', value.split(',').includes('ai-local') ? '1' : '0');
+      continue;
+    }
+    const key = byVar.get(name);
+    if (key && value) values.set(key, value);
+  }
+  const filled: string[] = [];
+  for (const [key, value] of values) {
+    if ((await adminValue(db, householdId, key, {})).source === 'admin') continue;
+    const r = await setAdminValue(db, householdId, key, value, now);
+    if (r.ok) filled.push(key);
+  }
+  return filled;
 }
 
 // Looked up in SETTINGS each time, never in a copy, so the list is the only place a setting lives.

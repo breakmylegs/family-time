@@ -101,8 +101,17 @@ if [ "$mode" = keys ]; then
   exit 0
 fi
 
-[ -s deploy/.state/backup.env ] && [ -s secrets/restic_password ] || { say "backups are not set up here (deploy/.state/backup.env, secrets/restic_password). See docs/setup/backup.md"; exit 10; }
-load_backup_env || exit 10
+[ -s secrets/restic_password ] || { say "backups are not set up here (no secrets/restic_password). See docs/setup/backup.md"; exit 10; }
+# Where the backups are: Admin's (ADR 0035), read through the running version; else backup.env, which
+# on a new server comes back with --keys.
+admin_settings_read "$(state_read current)"
+if [ -s deploy/.state/backup.env ]; then
+  load_backup_env || exit 10
+else
+  BACKUP_REPO="" BACKUP_KEYS_REPO=""
+fi
+admin_overlay BACKUP_REPO BACKUP_KEYS_REPO
+[ -n "$BACKUP_REPO" ] || { say "Family time doesn't know where the backups are. Set it in Admin, under Backups, or on a new server run ./scripts/restore.sh --keys first (docs/setup/backup.md)"; exit 10; }
 data() { restic -r "$BACKUP_REPO" --password-file secrets/restic_password "$@"; }
 
 if [ "$mode" = list ]; then

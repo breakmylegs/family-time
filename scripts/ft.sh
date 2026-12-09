@@ -36,7 +36,7 @@ admin_profiles
 ag_rc=0
 load_adguard_env || ag_rc=$?
 if [ "$ag_rc" = 1 ]; then
-  echo "ft.sh: deploy/.state/adguard.env is missing. Run ./scripts/init.sh, which asks which AdGuard to use." >&2
+  echo "ft.sh: Family time doesn't know which AdGuard Home to use. Set it in Admin, under Blocking, or on a new server run ./scripts/init.sh." >&2
   exit 1
 fi
 [ "$ag_rc" = 0 ] || exit 1
@@ -82,7 +82,7 @@ if [ "${1:-}" = ollama-pull ]; then
     exit 2
   fi
   if [[ ",${COMPOSE_PROFILES:-}," != *,ai-local,* ]]; then
-    echo "ft.sh: local AI is off. Add ai-local to COMPOSE_PROFILES in deploy/.state/ledger.env, run ./scripts/update.sh, then try again (docs/setup/ai-and-mcp.md)." >&2
+    echo "ft.sh: local AI is off. Switch on \"Run AI on this server\" in Admin, under AI and connected apps, run ./scripts/update.sh, then try again (docs/setup/ai-and-mcp.md)." >&2
     exit 1
   fi
   exec docker compose --env-file deploy/.state/image.env -f deploy/compose.yml \

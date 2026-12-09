@@ -89,8 +89,11 @@ These are the LAN address, ports, and which optional containers run (bundled AdG
      - The two repositories are Admin settings, and the nightly backup reads them each run, over `backup.env` when that is still there.
      - The keys snapshot is gathered in a staging folder: `secrets/` without the keys repository's own password, `deploy/.state`, and a `backup.env` written from the values in force.
      - So `restore.sh --keys` on a bare server finds the data repository as before, though no such file exists on the live server.
-   - each server's existing state files moved into the database on its first update;
-   - the files removed.
+   - **The files move into Admin, then go (built):**
+     - After a good update, `update.sh` hands the remaining state files (network, AdGuard, ledger, practice, backup) to `admin-import` through the new version. That fills only settings not already set in Admin, each through its own check.
+     - A file is removed only when every line of it is then in Admin. One that could not move stays, and the log names the setting to set by hand.
+     - `init.sh` still writes them for a brand new server's first deploy, which has no database to ask, and that first good update moves them in.
+     - From then on `update.sh`, `ft.sh`, the backup, the restore and the rollback drill read Admin. Reading it needs Compose, and Compose needs its required variables, so that one read supplies placeholders for any still unset. It starts only the CLI, publishes no port and never reaches AdGuard.
 
 ## Consequences
 

@@ -16,8 +16,14 @@ slow() { [ "${SHIM_SLOW:-}" = "$1" ] && sleep 4; return 0; }
 args=" $* "
 
 case "$args" in
-  # Settings set in Admin (ADR 0035), as the image's CLI prints them: $SHIM_ADMIN_ENV, one per line.
-  *"/cli.js deploy-settings "*) [ -n "${SHIM_ADMIN_ENV:-}" ] && printf '%s\n' "$SHIM_ADMIN_ENV"; exit 0 ;;
+  # The old settings files moved into Admin (ADR 0035): what it was given is kept.
+  *"/cli.js admin-import "*) cat > "$SHIM_LOG.import"; echo "moved into Admin: some settings"; exit 0 ;;
+  # Settings set in Admin (ADR 0035), as the image's CLI prints them: $SHIM_ADMIN_ENV, one per line,
+  # or $SHIM_ADMIN_AFTER once an import has run.
+  *"/cli.js deploy-settings "*)
+    if [ -f "$SHIM_LOG.import" ] && [ -n "${SHIM_ADMIN_AFTER:-}" ]; then printf '%s\n' "$SHIM_ADMIN_AFTER"
+    elif [ -n "${SHIM_ADMIN_ENV:-}" ]; then printf '%s\n' "$SHIM_ADMIN_ENV"; fi
+    exit 0 ;;
 esac
 # What Compose would publish the kiosk on, each time the app is started, for the Admin cases.
 [[ "$args" == *" up -d api worker "* ]] && echo "LAN_IP=${LAN_IP:-} KIOSK_HOST_PORT=${KIOSK_HOST_PORT:-} COMPOSE_PROFILES=${COMPOSE_PROFILES:-} LEDGER_ADAPTER=${LEDGER_ADAPTER:-}" >> "$SHIM_LOG.env"

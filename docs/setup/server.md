@@ -107,13 +107,13 @@ cd /opt/family-time && ./scripts/measure.sh --watch 5400
 
 Family time can run on a server outside the house, for example an arm64 cloud VM reached from home over a VPN such as Tailscale. This is what one pilot household does now. Updates, the gate and backups work the same on arm64.
 
-- **AdGuard stays at home.** Use an AdGuard on home hardware, and point `deploy/.state/adguard.env` at its address over the VPN. Its own certificate needs `ADGUARD_CA=1` (`docs/setup/network.md`). Firewall the VM so that AdGuard is the only thing at home it can reach.
+- **AdGuard stays at home.** Use an AdGuard on home hardware, and set its address over the VPN in Admin, under Blocking. Its own certificate needs "Trust AdGuard Home's own certificate" set to Yes there (`docs/setup/network.md`). Firewall the VM so that AdGuard is the only thing at home it can reach.
 - **`LAN_IP` is the VM's VPN address,** where the kiosks are published.
 - **The home's own reverse proxy forwards to it:**
   - the parent app's site, with `TRUSTED_PROXY_HOPS` at 1 for that single hop;
   - the practice site;
   - the kiosk ports, kept to the home network.
-- **Set the addresses the tablets open,** `KIOSK_PUBLIC_URL` and `PRACTICE_KIOSK_PUBLIC_URL`, so Settings shows them (`docs/setup/kiosk.md`).
+- **Set the addresses the tablets open** in Admin, under Kiosks and Practice family, so Settings shows them (`docs/setup/kiosk.md`).
 - **`./scripts/verify.sh --url` may report the public address as not answering** when that name points at the home proxy, which the VM may not reach. Check that address from home instead.
 - **restic needs version 0.14 or later** to open Family time's repositories. Older distributions ship an older version, so install a current release.
 
