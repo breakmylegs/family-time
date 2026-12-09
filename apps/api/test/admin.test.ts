@@ -5,6 +5,7 @@ import { AdminSettingsView, KioskPairing } from '@family-time/schemas';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { pendingPractice, recordPractice } from '../src/admin/practice.js';
 import { adminValue, deploySettings, setAdminValue, SETTINGS } from '../src/admin/registry.js';
 import { buildKioskServer } from '../src/kiosk/server.js';
 import { postgresLedger } from '@family-time/ledger';
@@ -215,6 +216,31 @@ describe('what update.sh, ft.sh and Docker need (deploy-settings)', () => {
       expect(await setAdminValue(h.handle.db, householdId, key, value, now)).toMatchObject({ ok: false });
     }
     expect(await deploySettings(h.handle.db, householdId)).toEqual([]);
+  });
+});
+
+describe('starting and stopping the practice family from Admin', () => {
+  it('records what the owner asks, for the server timer, which answers and clears it', async () => {
+    const { h, owner, parent, householdId } = await setUp();
+    const ask = (headers: Record<string, string>, payload: Record<string, unknown>) => h.app.inject({ method: 'POST', url: '/api/admin/practice', headers: { ...headers, 'content-type': 'application/json' }, payload });
+    expect((await ask(parent, { action: 'start', hours: 2 })).statusCode).toBe(403);
+    expect((await ask(owner, { action: 'start', hours: 13 })).statusCode).toBe(400);
+    expect((await ask(owner, { action: 'reboot' })).statusCode).toBe(400);
+    const res = await ask(owner, { action: 'start', hours: 2 });
+    expect(res.statusCode).toBe(202);
+    expect(res.json()).toMatchObject({ request: { action: 'start', hours: 2 }, state: null });
+    // What `practice sync` reads.
+    expect(await pendingPractice(h.handle.db, householdId)).toBe('start 2');
+    // And how it answers.
+    await recordPractice(h.handle.db, householdId, { status: 'on', until: '2026-10-26T20:32:00Z', link: 'https://practice.example/practice/enter?key=abc', kioskUrl: 'http://192.0.2.21:8181' }, new Date());
+    expect(await pendingPractice(h.handle.db, householdId)).toBe('');
+    const view = (await h.app.inject({ method: 'GET', url: '/api/admin/practice', headers: owner })).json();
+    expect(view).toMatchObject({ request: null, state: { status: 'on', link: 'https://practice.example/practice/enter?key=abc', kioskUrl: 'http://192.0.2.21:8181' } });
+    expect((await h.app.inject({ method: 'GET', url: '/api/admin/practice', headers: parent })).statusCode).toBe(403);
+    await ask(owner, { action: 'stop' });
+    expect(await pendingPractice(h.handle.db, householdId)).toBe('stop');
+    const [row] = await h.handle.db.select().from(auditEvents).where(eq(auditEvents.action, 'practice.asked_start'));
+    expect(row).toMatchObject({ after: { hours: 2 } });
   });
 });
 

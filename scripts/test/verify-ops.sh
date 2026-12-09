@@ -612,6 +612,39 @@ grep -q 'evil\|reboot' "$C/out.log" && fail_check "a refused value was printed"
 expect_out "^  https://practice\.example/practice/enter"
 end_case
 
+# ADR 0035: Admin asks, the server's timer runs `practice sync`, which does it and answers.
+practice_case "sync starts the practice family Admin asked for, and gives Admin the link on standard input"
+run ft.sh "SHIM_PRACTICE_REQUEST=start 2" -- practice sync
+expect_rc 0
+expect_order "cli.js practice-request" "up -d --no-deps --wait practice"
+expect_order "up -d --no-deps --wait practice" "cli.js practice-state"
+grep -qE '^\{"status":"on","until":"[0-9T:-]+Z","link":"https://practice\.example/practice/enter\?key=[A-Za-z0-9_-]{43}","kioskUrl":"http://192\.0\.2\.10:8181"\}$' "$C/calls.log.state" 2>/dev/null || fail_check "Admin was not told: $(cat "$C/calls.log.state" 2>/dev/null)"
+# The link and its key reach the CLI on standard input only, never a command line.
+key=$(grep -o 'key=[A-Za-z0-9_-]*' "$C/calls.log.state" | head -n 1 | cut -d= -f2)
+[ -n "$key" ] && grep -q "$key" "$C/calls.log" && fail_check "the key reached a command line"
+end_case
+
+practice_case "sync stops it when Admin asks, and says so"
+run ft.sh "SHIM_PRACTICE_REQUEST=stop" -- practice sync
+expect_rc 0
+expect_call "drop database if exists family_time_practice"
+grep -qx '{"status":"off"}' "$C/calls.log.state" 2>/dev/null || fail_check "Admin was not told it stopped"
+end_case
+
+practice_case "sync does nothing when nothing was asked"
+run ft.sh -- practice sync
+expect_rc 0
+expect_no_call "up -d"
+expect_no_call "database"
+[ ! -s "$C/calls.log.state" ] || fail_check "Admin was told something: $(cat "$C/calls.log.state")"
+end_case
+
+practice_case "sync tells Admin when the practice family could not start, in plain words"
+run ft.sh "SHIM_PRACTICE_REQUEST=start 3" SHIM_FAIL=practiceup -- practice sync
+expect_rc 1
+grep -qE '^\{"status":"failed","problem":"[^"]*PGDATABASE must be family_time_practice[^"]*"\}$' "$C/calls.log.state" 2>/dev/null || fail_check "Admin was not told why: $(cat "$C/calls.log.state" 2>/dev/null)"
+end_case
+
 practice_case "lasts the hours asked for, and refuses more than 12"
 run ft.sh -- practice start --hours 13
 expect_rc 2

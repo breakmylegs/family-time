@@ -5,6 +5,8 @@
 #                                                 and the link to open on each phone or tablet
 #   ./scripts/ft.sh practice stop                 ends it now and deletes its database
 #   ./scripts/ft.sh practice status               whether it is on, and until when
+#   ./scripts/ft.sh practice sync                 does what Admin asked (start or stop), for the
+#                                                 timer that runs it every minute (ADR 0035)
 #
 # Needs deploy/.state/practice.env with PRACTICE_ORIGIN=https://<the practice hostname>, the site
 # deploy/caddy/family-time-practice.caddy serves. Touches only the practice service and its own
@@ -94,6 +96,38 @@ case $cmd in
     drop_db
     echo "The practice family has stopped, and its database is gone."
     ;;
+  sync)
+    # What Admin asked for (ADR 0035), done here, and how it went recorded for Admin to show. Run
+    # every minute by family-time-practice.timer. Does nothing when nothing was asked.
+    cli() { dc run --rm --no-deps -T api node apps/api/dist/cli.js "$@"; }
+    req=$(cli practice-request < /dev/null 2>/dev/null || true)
+    json() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
+    report() { cli practice-state 2>/dev/null; }
+    case $req in
+      start\ *)
+        hours=${req#start }
+        [[ "$hours" =~ ^([1-9]|1[0-2])$ ]] || hours=3
+        if out=$(bash "$0" start --hours "$hours" 2>&1); then
+          link=$(printf '%s\n' "$out" | sed -nE 's#^  (https://[A-Za-z0-9.:-]+/practice/enter\?key=[A-Za-z0-9_-]+)$#\1#p' | head -n 1)
+          kiosk=$(printf '%s\n' "$out" | sed -nE 's#^  (http://[A-Za-z0-9.:-]+)$#\1#p' | head -n 1)
+          until=$(date -u -d "+$hours hours" +%Y-%m-%dT%H:%M:%SZ)
+          printf '{"status":"on","until":"%s","link":%s,"kioskUrl":%s}' "$until" "$(json "$link")" "$(json "$kiosk")" | report
+          echo "practice: started for $hours hours, as asked in Admin"
+        else
+          # Plain words only, and not too many, back to Admin.
+          problem=$(printf '%s' "$out" | tail -n 3 | tr -cd '[:print:]\n' | tr '\n' ' ' | cut -c1-300)
+          printf '{"status":"failed","problem":%s}' "$(json "$problem")" | report
+          echo "practice: could not start, as asked in Admin: $problem" >&2
+          exit 1
+        fi
+        ;;
+      stop)
+        bash "$0" stop
+        printf '{"status":"off"}' | report
+        ;;
+      *) ;;
+    esac
+    ;;
   status)
     if [ -n "$(dc ps --status running -q practice 2>/dev/null)" ]; then
       echo "on: $(dc exec -T practice sh -c 'echo "until $PRACTICE_ENDS_AT (UTC)"' 2>/dev/null || echo running)"
@@ -102,7 +136,7 @@ case $cmd in
     fi
     ;;
   *)
-    echo "practice: use start [--hours N], stop or status (./scripts/ft.sh practice start)" >&2
+    echo "practice: use start [--hours N], stop, status or sync (./scripts/ft.sh practice start)" >&2
     exit 2
     ;;
 esac

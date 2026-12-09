@@ -4,6 +4,7 @@ import { connectionConfig, recordBackup, schema, setMaintenance, workerAdguardPa
 import type { ChildStatus } from '@family-time/schemas';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
+import { pendingPractice, PracticeState, recordPractice } from './admin/practice.js';
 import { deploySettings } from './admin/registry.js';
 import { audit } from './audit.js';
 import { theHousehold } from './settings.js';
@@ -302,6 +303,23 @@ async function run(db: Db, command: string, args: ReturnType<typeof flags>): Pro
           off: switches.has('off'),
         }),
       );
+      return 0;
+    }
+    case 'practice-request': {
+      // For `ft.sh practice sync` (ADR 0035): what Admin asked for, as one line, or nothing.
+      const household = await theHousehold(db);
+      const line = household ? await pendingPractice(db, household.id) : '';
+      if (line) console.log(line);
+      return 0;
+    }
+    case 'practice-state': {
+      // For `ft.sh practice sync`: how it went, as JSON on standard input, so the practice link and
+      // its key never appear on a command line. Answers the request and clears it.
+      const household = await theHousehold(db);
+      if (!household) throw new CliError('No family yet.');
+      const state = PracticeState.omit({ at: true }).parse(JSON.parse(await stdinText()));
+      await recordPractice(db, household.id, state, now);
+      await audit(db, { householdId: household.id, actor: { label: 'practice' }, action: `practice.${state.status}`, after: { until: state.until ?? null, problem: state.problem ?? null } });
       return 0;
     }
     case 'deploy-settings': {

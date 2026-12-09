@@ -99,6 +99,99 @@ function SettingRow({ s, onSaved }: { s: AdminSetting; onSaved: () => void }) {
   );
 }
 
+interface PracticeView {
+  request: { action: 'start' | 'stop'; hours?: number; at: string } | null;
+  state: { status: 'on' | 'off' | 'failed'; until?: string | null; link?: string | null; kioskUrl?: string | null; problem?: string | null; at: string } | null;
+}
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+
+/** Start and stop the practice family (ADR 0035). The server's timer does it within a minute. */
+function PracticePanel() {
+  const toast = useToast();
+  const [view, setView] = useState<PracticeView>();
+  const [hours, setHours] = useState(3);
+  const [problem, setProblem] = useState<string>();
+  const load = useCallback(async () => {
+    try {
+      setView(await api<PracticeView>('GET', '/api/admin/practice'));
+    } catch (err) {
+      setProblem((err as Error).message);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  // While something is asked for, look again every 15 seconds until the timer has done it.
+  useEffect(() => {
+    if (!view?.request) return;
+    const t = setInterval(() => void load(), 15_000);
+    return () => clearInterval(t);
+  }, [view?.request, load]);
+
+  const ask = async (action: 'start' | 'stop') => {
+    setProblem(undefined);
+    try {
+      setView(await api<PracticeView>('POST', '/api/admin/practice', action === 'start' ? { action, hours } : { action }));
+      toast(action === 'start' ? 'Asked. The practice family starts within a minute.' : 'Asked. The practice family stops within a minute.');
+    } catch (err) {
+      setProblem((err as Error).message);
+    }
+  };
+
+  const s = view?.state;
+  const on = s?.status === 'on' && (!s.until || new Date(s.until) > new Date());
+  let words = 'Off.';
+  if (view?.request) words = view.request.action === 'start' ? 'Starting, within a minute.' : 'Stopping, within a minute.';
+  else if (on) words = s?.until ? `On until ${clock(s.until)}.` : 'On.';
+  else if (s?.status === 'failed') words = `It didn't start: ${s.problem ?? 'see the server log'}`;
+
+  return (
+    <div className="form">
+      <p className="label" role="status">
+        {words}
+      </p>
+      {on && !view?.request && s?.link ? (
+        <>
+          <p className="hint">On each phone or tablet that should be a parent, open this link. It works until the practice ends.</p>
+          <p className="hint">
+            <a href={s.link} target="_blank" rel="noreferrer">
+              {s.link}
+            </a>
+          </p>
+          {s.kioskUrl ? <p className="hint">For a child, open {s.kioskUrl} on the tablet and pair it with a code from Settings, signed in as Mum.</p> : null}
+        </>
+      ) : null}
+      {problem ? (
+        <p className="hint" role="alert">
+          {problem}
+        </p>
+      ) : null}
+      <label htmlFor="practice-hours" className="label">
+        For how long
+      </label>
+      <select id="practice-hours" className="field" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+        {[1, 2, 3, 4, 6, 8, 12].map((h) => (
+          <option key={h} value={h}>
+            {h === 1 ? '1 hour' : `${h} hours`}
+          </option>
+        ))}
+      </select>
+      <div className="label-row">
+        <button type="button" className="btn" disabled={Boolean(view?.request)} onClick={() => void ask('start')}>
+          {on ? 'Start again, fresh' : 'Start'}
+        </button>
+        {on ? (
+          <button type="button" className="btn btn-quiet" disabled={Boolean(view?.request)} onClick={() => void ask('stop')}>
+            Stop
+          </button>
+        ) : null}
+      </div>
+      <p className="hint">The server starts it within a minute, once its practice timer is installed (docs/setup/practice.md).</p>
+    </div>
+  );
+}
+
 export function Admin() {
   const [view, setView] = useState<AdminSettingsView>();
   const [error, setError] = useState<string>();
@@ -158,6 +251,7 @@ export function Admin() {
             <h2 id={`admin-${sec.id}`}>{sec.title}</h2>
           </div>
           <p className="hint">{sec.intro}</p>
+          {sec.id === 'practice' ? <PracticePanel /> : null}
           {sec.settings.map((s) => (
             <SettingRow key={s.key} s={s} onSaved={() => void load()} />
           ))}

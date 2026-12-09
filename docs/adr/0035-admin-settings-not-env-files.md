@@ -79,7 +79,11 @@ These are the LAN address, ports, and which optional containers run (bundled AdG
      - **If it can't be opened:** a sealed password that can't be opened, because the signer key changed since, is reported, and the file is used. The owner types it again.
      - **`update.sh`:** with the password in Admin, it can't try the login from the server, so it leaves that to the worker and says so. A refused login now reads "didn't accept Family time's password", not "isn't answering".
      - **Accepted risk:** someone who controls the api could publish a public key of their own. They could equally read what the owner types as it arrives, so this adds no exposure beyond an api compromise.
-   - **Still to come:** practice start and stop from Admin.
+   - **Practice start and stop from Admin:**
+     - **Asking:** Admin records the request (start for 1 to 12 hours, or stop), owner only and audited. The app never starts a container itself.
+     - **Carrying it out:** on the server, `family-time-practice.timer` runs `./scripts/ft.sh practice sync` every minute. It reads the request through the CLI (`practice-request`) and runs the same `practice start` or `stop` as the command line.
+     - **Reporting back:** it answers through `practice-state`: on and until when, with the link and the kiosk address, or off, or why it failed. The answer goes on standard input, so the link's key never appears on a command line.
+     - **What Admin shows:** the result, the link included, which only the owner can see. Installing the timer is in `docs/setup/practice.md`.
 3. **Last:**
    - backups, with the copy carried in the keys snapshot;
    - each server's existing state files moved into the database on its first update;

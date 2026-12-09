@@ -17,6 +17,9 @@ if [[ "$args" == *" -p family-time-restore "* ]] && IFS= read -r -t 1 stdin_line
 fi
 
 case "$args" in
+  # practice sync (ADR 0035): what Admin asked ($SHIM_PRACTICE_REQUEST), and the answer it records.
+  *"/cli.js practice-request "*) [ -n "${SHIM_PRACTICE_REQUEST:-}" ] && echo "$SHIM_PRACTICE_REQUEST"; exit 0 ;;
+  *"/cli.js practice-state "*) { cat; echo; } >> "$SHIM_LOG.state"; exit 0 ;;
   # Settings set in Admin (ADR 0035), as the image's CLI prints them: $SHIM_ADMIN_ENV, one per line.
   *"/cli.js deploy-settings "*) [ -n "${SHIM_ADMIN_ENV:-}" ] && printf '%s\n' "$SHIM_ADMIN_ENV"; exit 0 ;;
   # restore.sh --live (ADR 0034): the restore into a database of its own (`livepgrestore` fails it).
