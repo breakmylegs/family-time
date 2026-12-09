@@ -32,7 +32,8 @@ describe.skipIf(!url || !fresh)('a real, fresh AdGuard in its install mode, on r
     const u = new URL(url!);
     u.pathname = `/${name}`;
     dbUrl = u.toString();
-    pool = new pg.Pool({ connectionString: dbUrl, max: 6 });
+    // Named, so anything still connected at the end says whose it is.
+    pool = new pg.Pool({ connectionString: dbUrl, max: 6, application_name: 'ft-test-pool' });
     db = drizzle(pool, { schema }) as unknown as Db;
     await migrate(drizzle(pool), { migrationsFolder });
     // A fresh container takes a moment to listen.
@@ -48,8 +49,23 @@ describe.skipIf(!url || !fresh)('a real, fresh AdGuard in its install mode, on r
 
   afterAll(async () => {
     await pool?.end();
-    await admin?.query(`drop database if exists ${name} with (force)`);
-    await admin?.end();
+    // Dropped only once nothing is connected, and never `with (force)`. Ending a connection under a
+    // client fails the run with an unhandled 57P01, which is what made the 8 and 9 December deploys
+    // stop here. Anything still connected after 15 seconds is named instead.
+    if (admin) {
+      let left: { application_name: string; state: string; query: string }[] = [];
+      for (let i = 0; i < 60; i++) {
+        left = (await admin.query(`select application_name, state, left(query, 120) as query from pg_stat_activity where datname = $1 and pid <> pg_backend_pid()`, [name])).rows;
+        if (!left.length) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      try {
+        if (left.length) throw new Error(`still connected to ${name} 15 s after every test: ${JSON.stringify(left)}`);
+        await admin.query(`drop database if exists ${name}`);
+      } finally {
+        await admin.end();
+      }
+    }
   });
 
   it('answers /control/status with a redirect to its install page, which the client names', async () => {
@@ -64,8 +80,10 @@ describe.skipIf(!url || !fresh)('a real, fresh AdGuard in its install mode, on r
   it('counts as answering, so readiness passes on a first deploy, and is reported as not set up', async () => {
     expect(await adguardAnswered(adguard)).toBe(true);
     expect(await adguardProblem(adguard)).toBe("The blocking service isn't set up yet. Run ./scripts/ft.sh adguard-setup --yes on the server.");
+    // Named, as above; LISTEN/NOTIFY on, as in production.
+    const boss = new PgBoss({ connectionString: dbUrl, useListenNotify: true, application_name: 'ft-test-boss' } as ConstructorParameters<typeof PgBoss>[0]);
     const worker = await startWorker({
-      boss: new PgBoss({ connectionString: dbUrl, useListenNotify: true }),
+      boss,
       db,
       commit: 'first',
       now: () => new Date(),
@@ -86,6 +104,8 @@ describe.skipIf(!url || !fresh)('a real, fresh AdGuard in its install mode, on r
       expect(Date.now() - beat!.adguardSeenAt!.getTime()).toBeLessThanOrEqual(ADGUARD_STALE_AFTER_MS);
     } finally {
       await worker.stop();
+      // Its pool and its LISTEN connection closed for certain, before afterAll drops the database.
+      await boss.stop({ close: true, graceful: false });
     }
   }, 60_000);
 });
