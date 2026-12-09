@@ -29,6 +29,8 @@ for i in $(seq 1 60); do pg_isready -q -d postgres && break; sleep 1; done
 # What pg-boss and the app make, with rows that say which database they came from.
 make_stack() {
   local db=$1 who=$2
+  # The label goes into SQL as it is: an apostrophe would end its string (9 December).
+  [[ "$who" != *"'"* ]] || { echo "make_stack: no apostrophes in a label: $who" >&2; exit 2; }
   pg_admin "drop database if exists $db with (force)" > /dev/null
   pg_admin "create database $db" > /dev/null
   q "$db" "create schema pgboss;
@@ -50,18 +52,18 @@ q backup_source "insert into people (household_id, display_name) select id, 'Sam
 pg_dump -d backup_source --format=custom > "$dir/backup.dump"
 
 # 1. The fault, pinned: the old way into a deployed stack fails, and changes nothing.
-make_stack family_time "the new server's empty family"
+make_stack family_time "the new server, still empty"
 old=$(pg_restore -d family_time --clean --if-exists --no-owner --exit-on-error --single-transaction < "$dir/backup.dump" 2>&1)
 old_rc=$?
 check "the old pg_restore --clean into a deployed stack fails" '[ "$old_rc" != 0 ]'
 check "  ...with the error from the new server" '[[ "$old" == *"cannot drop inherited constraint"* ]]'
-check "  ...and changes nothing" '[ "$(q family_time "select name from households")" = "the new server'"'"'s empty family" ]'
+check "  ...and changes nothing" '[ "$(q family_time "select name from households")" = "the new server, still empty" ]'
 
 # 2. The new way: into a database of its own, then swapped in.
 restore_into_new "$dir/backup.dump" family_time
 new_rc=$?
 check "the backup restores into family_time_restoring" '[ "$new_rc" = 0 ] && [ "$(q family_time_restoring "select count(*) from people")" = 2 ]'
-check "  ...while the live database is untouched" '[ "$(q family_time "select name from households")" = "the new server'"'"'s empty family" ]'
+check "  ...while the live database is untouched" '[ "$(q family_time "select name from households")" = "the new server, still empty" ]'
 # Something still connected to the live database, as a forgotten psql would be.
 psql -d family_time -c "select pg_sleep(60)" > /dev/null 2>&1 &
 holder=$!
