@@ -16,6 +16,10 @@ set -euo pipefail
 # Everything this makes (the dump, the staging copy) is for root's eyes only.
 umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# The restic passwords, by absolute path, worked out once here. Never from $PWD when used: the keys
+# snapshot runs inside its staging folder, from which its own password is removed (10 December).
+DATA_PW="$(pwd -P)/secrets/restic_password"
+KEYS_PW="$(pwd -P)/secrets/restic_keys_password"
 # shellcheck source=lib/deploy-lib.sh
 . scripts/lib/deploy-lib.sh
 # shellcheck source=lib/backup-lib.sh
@@ -83,8 +87,8 @@ if [ -e .deploy/lock ]; then say "a deploy is running. Try again when it has fin
 mkdir "$LOCK" 2>/dev/null || { say "another backup is running. If none is, remove $LOCK and run this again"; exit 11; }
 locked=1
 
-data() { restic -r "$BACKUP_REPO" --password-file secrets/restic_password "$@"; }
-keys() { restic -r "$BACKUP_KEYS_REPO" --password-file "$PWD/secrets/restic_keys_password" "$@"; }
+data() { restic -r "$BACKUP_REPO" --password-file "$DATA_PW" "$@"; }
+keys() { restic -r "$BACKUP_KEYS_REPO" --password-file "$KEYS_PW" "$@"; }
 
 # The first run makes the repositories. Only when restic says there is none: a repository that is
 # there but will not open (a wrong password, a lock, no permission) is reported in restic's own

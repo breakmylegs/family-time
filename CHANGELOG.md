@@ -4,6 +4,8 @@ Release notes the app shows on its System page (from Phase 8). One plain line pe
 
 ## 0.15.1
 
+- The nightly backup can store the keys again: it had looked for the keys repository's password in the wrong folder. The server check and `measure.sh` now say to use `sudo` when the server keeps its settings readable by root only, instead of saying nothing is deployed.
+
 - After the settings moved into Admin, the server check and the nightly backup could no longer tell which AdGuard Home to use, so no backup was made. Both now read Admin. When the server can't read Admin, or a backup repository won't open, the message now says why, in the words of whatever refused.
 
 - A new Admin area, under Settings, for the settings Family time runs with, each with a note on what it does and when a change takes effect. It covers the log level, the server's address and kiosk ports, which AdGuard Home to use, how to reach it and Family time's password in it (locked so only the part that talks to AdGuard can read it), where points and pocket money are kept, where the backups go, whether AI runs on the server, and the practice family's addresses. You can start and stop the practice family from Admin too, once its timer is installed on the server (docs/setup/practice.md), and Admin shows the link to open. Settings needed at start-up apply when you next run `./scripts/update.sh`. Your next update moves the old settings files on the server into Admin, then removes them.

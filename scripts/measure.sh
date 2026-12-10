@@ -43,6 +43,7 @@ done
 [[ "$label" =~ ^[a-z0-9-]{1,32}$ ]] || { echo "measure.sh: --label is a short name in lower case, such as idle or burst" >&2; exit 2; }
 
 export IMAGE_TAG
+needs_root measure.sh
 IMAGE_TAG=$(state_read current)
 IMAGE_TAG=${IMAGE_TAG:-none}
 # The settings live in Admin now (ADR 0035): read once, for every compose call below.

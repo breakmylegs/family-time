@@ -51,7 +51,7 @@ The drill restores into a separate, throwaway database with no network, checks t
 3. `sudo ./scripts/init.sh` adds anything missing, without replacing what was restored.
 4. `./scripts/update.sh` deploys an empty stack.
 5. `sudo ./scripts/restore.sh --live` and type `restore live`. This puts the data back and starts everything. From a script, or anything without a terminal, give the answer up front instead: `sudo ./scripts/restore.sh --live --confirm "restore live"`.
-6. `./scripts/verify.sh --url https://your-family-address` should be all green.
+6. `sudo ./scripts/verify.sh --url https://your-family-address` should be all green.
 
 `--live` also works on the same server, to go back to last night. It keeps a copy of the database as it was, in `backups/pre-restore/`, first.
 
@@ -60,8 +60,8 @@ The drill restores into a separate, throwaway database with no network, checks t
 ## Checking the server
 
 ```bash
-./scripts/verify.sh
-./scripts/verify.sh --url https://family.example.com
+sudo ./scripts/verify.sh
+sudo ./scripts/verify.sh --url https://family.example.com
 ```
 
 It checks the app is healthy and is the version deployed, the kiosk answers on the LAN, home DNS answers, and that AdGuard's admin, Besu and Postgres cannot be reached from outside Docker. 0 means all green, 1 a finding, 2 the app could not be reached.

@@ -30,6 +30,7 @@ findings=0
 pass() { printf '  ok    %s\n' "$*"; }
 finding() { printf '  FAIL  %s\n' "$*"; findings=$((findings + 1)); }
 
+needs_root verify.sh
 IMAGE_TAG=$(state_read current)
 export IMAGE_TAG
 [ -n "$IMAGE_TAG" ] || { echo "verify.sh: nothing is deployed yet. Run ./scripts/update.sh first." >&2; exit 2; }

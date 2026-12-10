@@ -376,6 +376,15 @@ startup_check() {
   return "$rc"
 }
 
+# needs_root NAME: stops, saying to use sudo, when deploy/.state is there but this user cannot read
+# it. Without this, a root-only state folder read as "nothing is deployed yet" (10 December).
+needs_root() {
+  if [ -d deploy/.state ] && { [ ! -r deploy/.state ] || [ ! -x deploy/.state ]; }; then
+    echo "$1: deploy/.state can only be read by root on this server. Run it with sudo: sudo ./scripts/$1" >&2
+    exit 2
+  fi
+}
+
 state_read() {
   local file="deploy/.state/$1"
   [ -s "$file" ] && cat "$file" || true

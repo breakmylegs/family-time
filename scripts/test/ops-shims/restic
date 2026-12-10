@@ -11,6 +11,15 @@ target=""
 for i in "${!args[@]}"; do [ "${args[$i]}" = --target ] && target=${args[$((i + 1))]}; done
 has() { [[ " $* " == *" $1 "* ]]; }
 
+# As restic does: a password file that is not there stops it at once (10 December: the keys snapshot
+# was given a path relative to a folder its password had been removed from).
+pwfile=""
+for i in "${!args[@]}"; do [ "${args[$i]}" = --password-file ] && pwfile=${args[$((i + 1))]}; done
+if [ -n "$pwfile" ] && [ ! -e "$pwfile" ]; then
+  echo "Fatal: Resolving password failed: $pwfile does not exist" >&2
+  exit 1
+fi
+
 case " $* " in
   # As restic 0.20 answers: `wrongpw` for a repository that is there but will not open, `initfail`
   # for one that cannot be made.
