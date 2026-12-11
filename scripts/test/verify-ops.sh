@@ -154,6 +154,21 @@ expect_no_call "pg_dump"
 expect_nothing_recorded
 end_case
 
+# 10 December: the keys snapshot runs from inside its staging folder, and its password was named
+# relative to the working directory, which the stage leaves the password out of.
+new_case "stores the keys snapshot when run from another folder, with an absolute password path"
+mkdir -p "$C/elsewhere"
+RC=0
+(cd "$C/elsewhere" && env PATH="$SHIMS:$PATH" SHIM_LOG="$C/calls.log" FT_MIN_DUMP_BYTES=1024 bash "$H/scripts/backup.sh" < /dev/null > "$C/out.log" 2>&1) || RC=$?
+expect_rc 0
+expect_call "backup --tag keys --host family-time secrets deploy/.state"
+grep -q "Resolving password failed" "$C/out.log" && fail_check "restic could not find the keys password"
+# Every restic call names its password file by an absolute path, wherever it runs from.
+grep "restic .*--password-file" "$C/calls.log" | grep -qv -- "--password-file /" && fail_check "a restic call named its password file by a relative path: $(grep "restic .*--password-file" "$C/calls.log" | grep -v -- "--password-file /" | head -n 1)"
+[ "$(cat "$C/calls.log.keysnap" 2>/dev/null)" = "$(printf 'BACKUP_REPO=%s\nBACKUP_KEYS_REPO=%s' "$C/repo-data" "$C/repo-keys")" ] || fail_check "the keys snapshot holds: $(cat "$C/calls.log.keysnap" 2>/dev/null)"
+expect_recorded "--result ok"
+end_case
+
 new_case "takes where backups go from Admin, with no backup.env, and writes it into the keys snapshot (ADR 0035)"
 rm "$H/deploy/.state/backup.env"
 run backup.sh "SHIM_ADMIN_ENV=BACKUP_REPO=$C/admin-data
