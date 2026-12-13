@@ -11,6 +11,12 @@ target=""
 for i in "${!args[@]}"; do [ "${args[$i]}" = --target ] && target=${args[$((i + 1))]}; done
 has() { [[ " $* " == *" $1 "* ]]; }
 
+# As restic 0.20 does: with no cache directory to be had, it will not open a repository (12 and 13
+# December, under systemd, which gives no HOME).
+if [ -z "${RESTIC_CACHE_DIR:-}" ] && [ -z "${XDG_CACHE_HOME:-}" ] && [ -z "${HOME:-}" ]; then
+  echo 'Fatal: unable to open cache: unable to locate cache directory: neither $XDG_CACHE_HOME nor $HOME are defined' >&2
+  exit 1
+fi
 # As restic does: a password file that is not there stops it at once (10 December: the keys snapshot
 # was given a path relative to a folder its password had been removed from).
 pwfile=""

@@ -19,6 +19,10 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# restic's cache, in a folder of its own, as in backup.sh: restic will not open a repository without
+# one, and a session started without HOME (systemd, some sudo setups) has nowhere else for it.
+export RESTIC_CACHE_DIR=${RESTIC_CACHE_DIR:-$(pwd -P)/backups/restic-cache}
+mkdir -p "$RESTIC_CACHE_DIR"
 # shellcheck source=lib/deploy-lib.sh
 . scripts/lib/deploy-lib.sh
 # shellcheck source=lib/backup-lib.sh

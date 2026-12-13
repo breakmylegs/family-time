@@ -4,6 +4,8 @@ Release notes the app shows on its System page (from Phase 8). One plain line pe
 
 ## 0.15.1
 
+- The nightly backup works again when the server starts it by itself. Its timer gives it no home folder, and the backup tool would not start without one; it now keeps its cache in Family time's own `backups` folder.
+
 - The nightly backup can store the keys again: it had looked for the keys repository's password in the wrong folder. The server check and `measure.sh` now say to use `sudo` when the server keeps its settings readable by root only, instead of saying nothing is deployed.
 
 - After the settings moved into Admin, the server check and the nightly backup could no longer tell which AdGuard Home to use, so no backup was made. Both now read Admin. When the server can't read Admin, or a backup repository won't open, the message now says why, in the words of whatever refused.

@@ -20,6 +20,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # snapshot runs inside its staging folder, from which its own password is removed (10 December).
 DATA_PW="$(pwd -P)/secrets/restic_password"
 KEYS_PW="$(pwd -P)/secrets/restic_keys_password"
+# restic's cache, in a folder of its own: under systemd there is no HOME, and restic will not open a
+# repository without somewhere for its cache (12 and 13 December). Kept if already set.
+export RESTIC_CACHE_DIR=${RESTIC_CACHE_DIR:-$(pwd -P)/backups/restic-cache}
+mkdir -p "$RESTIC_CACHE_DIR"
 # shellcheck source=lib/deploy-lib.sh
 . scripts/lib/deploy-lib.sh
 # shellcheck source=lib/backup-lib.sh

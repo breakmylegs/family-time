@@ -169,6 +169,24 @@ grep "restic .*--password-file" "$C/calls.log" | grep -qv -- "--password-file /"
 expect_recorded "--result ok"
 end_case
 
+# 12 and 13 December: family-time-backup.service runs as root with no HOME, and restic had no cache.
+new_case "backs up with no HOME, as systemd starts it, with restic's cache in the install's own folder"
+RC=0
+(cd "$H" && env -u HOME -u XDG_CACHE_HOME -u RESTIC_CACHE_DIR PATH="$SHIMS:$PATH" SHIM_LOG="$C/calls.log" FT_MIN_DUMP_BYTES=1024 bash scripts/backup.sh < /dev/null > "$C/out.log" 2>&1) || RC=$?
+expect_rc 0
+grep -q "unable to open cache" "$C/out.log" && fail_check "restic had no cache"
+expect_call "backup --tag keys --host family-time secrets deploy/.state"
+expect_recorded "--result ok"
+[ -d "$H/backups/restic-cache" ] || fail_check "no backups/restic-cache"
+end_case
+
+new_case "the restore drill works with no HOME too"
+RC=0
+(cd "$H" && env -u HOME -u XDG_CACHE_HOME -u RESTIC_CACHE_DIR PATH="$SHIMS:$PATH" SHIM_LOG="$C/calls.log" SHIM_MIGRATIONS=12 bash scripts/restore.sh < /dev/null > "$C/out.log" 2>&1) || RC=$?
+expect_rc 0
+expect_out "drill passed"
+end_case
+
 new_case "takes where backups go from Admin, with no backup.env, and writes it into the keys snapshot (ADR 0035)"
 rm "$H/deploy/.state/backup.env"
 run backup.sh "SHIM_ADMIN_ENV=BACKUP_REPO=$C/admin-data
