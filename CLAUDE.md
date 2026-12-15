@@ -8,6 +8,7 @@ Self-hosted family screen time and rewards platform. V1 is one family's 16-week 
 - Mock (visual source of truth): `docs/design/mock-screens.html`, captures in `docs/design/screenshots/`.
 - Reuse report and how we build: `docs/reuse-report.md`. Current phase plan: `docs/plans/`.
 - Phased build. Plan each phase, wait for approval, stop at the end and report (brief Part 23).
+- Picking up from another session or machine: `HANDOVER.md` says where the work stands, what is waiting on the server, and how the owner wants work done.
 
 ## Commands (Windows laptop, Node 24, pnpm through corepack)
 
