@@ -17,7 +17,7 @@ chmod +x "$SHIMS"/* 2>/dev/null || true
 passed=0
 failed=0
 cases=0
-sections=" ${*:-backup restore restore-live verify measure baseline practice} "
+sections=" ${*:-backup restore restore-live verify measure baseline stack practice} "
 wants() { [[ "$sections" == *" $1 "* ]]; }
 
 new_case() {
@@ -672,6 +672,52 @@ mkdir -p "$C/nocg"
 run measure.sh FT_CGROUP_ROOT="$C/nocg" -- --baseline 1 --label idle
 expect_rc 3
 expect_out "no cgroup v2 at"
+end_case
+fi
+
+if wants stack; then
+echo "verify-ops: stack.sh"
+
+stack_case() {
+  new_case "$1"
+  cp "$REPO/scripts/stack.sh" "$H/scripts/"
+  # As on a server since the move into Admin (ADR 0035): no settings files, all of it in Admin.
+  rm -f "$H/deploy/.state/network.env" "$H/deploy/.state/adguard.env"
+}
+ALL_IN_ADMIN="LAN_IP=192.0.2.10
+ADGUARD_MODE=external
+ADGUARD_URL=http://192.0.2.53:3000
+ADGUARD_USER=familytime
+ADGUARD_CA=0
+ADGUARD_ALLOW_UNTESTED=0"
+
+# 15 December: after a reboot, stack.sh could not read Admin with Postgres down, so started nothing.
+stack_case "a cold boot starts Postgres alone, then reads Admin, then starts the rest"
+run stack.sh SHIM_COLD=1 "SHIM_ADMIN_ENV=$ALL_IN_ADMIN" -- up
+expect_rc 0
+expect_order "compose -f deploy/compose.yml up -d --wait postgres" "cli.js deploy-settings"
+expect_order "cli.js deploy-settings" "compose -f deploy/compose.yml up -d$"
+grep -q "doesn't know which AdGuard" "$C/out.log" && fail_check "Admin was not read at boot"
+end_case
+
+stack_case "with Postgres already running, it is not started again"
+run stack.sh "SHIM_ADMIN_ENV=$ALL_IN_ADMIN" -- up
+expect_rc 0
+expect_no_call "up -d --wait postgres"
+expect_call "compose -f deploy/compose.yml up -d$"
+end_case
+
+stack_case "says so when Postgres will not start, and starts nothing else"
+run stack.sh SHIM_COLD=1 SHIM_FAIL=pgstart "SHIM_ADMIN_ENV=$ALL_IN_ADMIN" -- up
+expect_rc 1
+expect_out "Postgres did not start, so nothing else can"
+expect_no_call "compose -f deploy/compose.yml up -d$"
+end_case
+
+stack_case "stops the stack"
+run stack.sh "SHIM_ADMIN_ENV=$ALL_IN_ADMIN" -- stop
+expect_rc 0
+expect_call "compose -f deploy/compose.yml stop"
 end_case
 fi
 

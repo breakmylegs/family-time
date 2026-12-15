@@ -112,6 +112,23 @@ ADMIN_LINE='^(LAN_IP=[0-9]{1,3}(\.[0-9]{1,3}){3}|KIOSK_HOST_PORT=[0-9]{4,5}|ADGU
 
 # admin_settings_read TAG: what Admin holds, through TAG's image, while Postgres runs. Nothing, and no
 # error, before there is a household, Postgres or an image that knows the command.
+# compose_bare TAG ARGS...: Compose without the settings that live in Admin, placeholders standing in
+# for any still unset. Only for what needs none of them: reading Admin, and starting Postgres.
+compose_bare() {
+  local tag=$1
+  shift
+  LAN_IP=${LAN_IP:-127.0.0.1} ADGUARD_MODE=${ADGUARD_MODE:-external} ADGUARD_URL=${ADGUARD_URL:-http://127.0.0.1} \
+    ADGUARD_USER=${ADGUARD_USER:-familytime} IMAGE_TAG=$tag docker compose -f deploy/compose.yml "$@"
+}
+
+# postgres_up TAG: Postgres alone, started if it is not running, and waited for until healthy. The
+# settings live in it (ADR 0035), so at a cold boot it must come first, and it needs none of them:
+# its service uses no setting Admin holds, so this never recreates its container (15 December).
+postgres_up() {
+  [ -n "$(compose_bare "$1" ps --status running -q postgres 2>/dev/null)" ] && return 0
+  compose_bare "$1" up -d --wait postgres
+}
+
 admin_settings_read() {
   local tag=$1 out line err
   FT_ADMIN_ENV="" FT_ADMIN_PROBLEM="" FT_ADMIN_READ=1
@@ -120,10 +137,7 @@ admin_settings_read() {
   # Not through compose(): with the settings files gone, compose.yml's required variables are only
   # known from Admin, which is what this reads. Placeholders stand in for any still unset. This only
   # starts the CLI to read the database: it publishes no port and never reaches AdGuard.
-  rd() {
-    LAN_IP=${LAN_IP:-127.0.0.1} ADGUARD_MODE=${ADGUARD_MODE:-external} ADGUARD_URL=${ADGUARD_URL:-http://127.0.0.1} \
-      ADGUARD_USER=${ADGUARD_USER:-familytime} IMAGE_TAG=$tag docker compose -f deploy/compose.yml "$@"
-  }
+  rd() { compose_bare "$tag" "$@"; }
   # Why it could not be read is kept, so whatever then needs Admin can say so, not just that it is
   # missing. Only plain characters, and not many.
   # `|| true`: on empty input grep finds nothing and fails, which a caller's set -e would turn into a silent stop.
@@ -131,7 +145,10 @@ admin_settings_read() {
   err=$(mktemp)
   out=$(rd ps --status running -q postgres 2>"$err") || true
   if [ -z "$out" ]; then
-    FT_ADMIN_PROBLEM="Postgres is not running, so Admin could not be read${err:+ ($(plain "$(cat "$err")"))}"
+    # What Compose said, when it said anything; the callers already say "Admin could not be read".
+    local why
+    why=$(plain "$(cat "$err")")
+    FT_ADMIN_PROBLEM="Postgres is not running${why:+ ($why)}"
     rm -f "$err"
     return 0
   fi

@@ -16,7 +16,13 @@ IMAGE_TAG=$(sed -nE 's/^IMAGE_TAG=([0-9a-f]{7,40}(-drill)?)$/\1/p' deploy/.state
 export IMAGE_TAG
 
 case ${1:-} in
-  up) compose up -d ;;
+  up)
+    # Postgres first, alone: the settings the rest needs live in it (ADR 0035), and it needs none of
+    # them. Without this, a cold boot could not read Admin, so it could not start anything (15 December).
+    postgres_up "$IMAGE_TAG" || { echo "stack.sh: Postgres did not start, so nothing else can. See: docker compose -f deploy/compose.yml logs postgres" >&2; exit 1; }
+    admin_settings_read "$IMAGE_TAG"
+    compose up -d
+    ;;
   stop) compose stop ;;
   *) echo "stack.sh: up or stop" >&2; exit 2 ;;
 esac

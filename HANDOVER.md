@@ -4,7 +4,7 @@ Written 15 December 2026 by the outgoing build session, because the laptop it ra
 
 ## Where the work stands
 
-- **Branch `phase-9`, at `a9755b0`.** Everything is pushed. No local-only commits, branches or stashes exist. `main` has not had phase 9 merged.
+- **Branch `phase-9`.** Everything is pushed; the latest commit there is the one to deploy. No local-only commits, branches or stashes exist. `main` has not had phase 9 merged. The server runs `a9755b0`.
 - **Built since the last phase plan, each with an ADR, tests and a CHANGELOG line:**
   - ADR 0032: `measure.sh --baseline`, build concurrency, the bash health check. Its VM 114 follow-ups are moot: that VM is retired.
   - ADR 0033: the practice family (`./scripts/ft.sh practice start|stop|status|sync`, persona picker at `/practice`, its kiosk on 8181).
@@ -20,17 +20,22 @@ Written 15 December 2026 by the outgoing build session, because the laptop it ra
 - **Last fixes, all on the server's critical path:**
   - every script reads Admin (`compose()` reads it itself if a script did not), and says why when it cannot;
   - the keys password is an absolute path;
-  - restic gets its own cache folder (`backups/restic-cache`), because systemd gives no `HOME`.
+  - restic gets its own cache folder (`backups/restic-cache`), because systemd gives no `HOME`;
+  - a cold boot starts Postgres alone first (`stack.sh`, `postgres_up`), because Admin lives in it. After a reboot on 15 December nothing started until Postgres was started by hand.
 
 ## Waiting on the server (Home Services runs it; this session cannot reach the server)
 
 The server is an arm64 cloud VM reached over a VPN. AdGuard runs on home hardware, a proxy at home sits in front, and deploys go through Home Services' `g2-oracle-update family-time`. Deploy outside 08:00 to 18:00 on work days, and not while anyone is on the game server.
 
-1. **Deploy `a9755b0`.**
+1. **Deploy the latest `phase-9` commit.** Then Home Ops proves the cold-boot fix with a controlled reboot. The stack must come back by itself, with `/readyz` answering 200. This is Home Ops' request R-17, which still needs its commit id: see below.
 2. **`sudo systemctl start family-time-backup`**, the service itself, not the script by hand. Then check `systemctl status` and `journalctl` for a snapshot id and exit 0. The nightly backup failed on 12 and 13 December (no `HOME` under systemd), so the newest snapshot is from 11 December. A manual `pg_dump` from 9 December is being kept until a backup succeeds. Home Ops then pulls the snapshot home and clears the backup alert. The linked session "Home Ops" sent this as R-3, and it was answered "done", with these steps.
 3. **`sudo ./scripts/verify.sh`.** It needs `sudo`, because `deploy/.state` is root-only there. The only expected FAIL is the public address from the VM.
 4. **`sudo ./scripts/restore.sh`**, without `--live`, ending "drill passed".
 5. **`./scripts/ft.sh practice start`, then `stop`.** Installing `family-time-practice.timer` (`docs/setup/practice.md`) is the owner's choice, and the session must ask the owner first.
+
+## Open questions for the owner
+
+- **Practice family always on?** Home Ops (R-18) found no practice container and its relay failing to resolve, and asked for practice to start with the stack. By design (ADR 0033) it runs only when started, for a few hours, with a fresh family and link each time. So that was answered as working as designed, and the decision left to the owner. Starting it with the stack would reverse ADR 0033: an always-on second app with a link that never changes, and its memory on a shared VM. Do not change it without the owner.
 
 ## Known gaps, honestly
 

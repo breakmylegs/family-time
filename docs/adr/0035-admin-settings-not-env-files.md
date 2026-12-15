@@ -95,6 +95,14 @@ These are the LAN address, ports, and which optional containers run (bundled AdG
      - `init.sh` still writes them for a brand new server's first deploy, which has no database to ask, and that first good update moves them in.
      - From then on `update.sh`, `ft.sh`, the backup, the restore and the rollback drill read Admin. Reading it needs Compose, and Compose needs its required variables, so that one read supplies placeholders for any still unset. It starts only the CLI, publishes no port and never reaches AdGuard.
 
+### A cold boot (found 15 December)
+
+With the files gone, a boot could not read Admin, because Postgres was not yet running. Without Admin, `compose()` knew no AdGuard settings, so it started nothing, Postgres included. The fix:
+- **Postgres starts first, alone.** `stack.sh up` starts it on its own (`postgres_up`, through `compose_bare`, which supplies placeholders for the settings Admin holds). Its service uses none of them, so this never recreates its container.
+- **Then the rest:** `stack.sh` reads Admin, then starts everything else.
+- **Tests:** `scripts/test/verify-ops.sh stack` covers a cold boot, an already-running Postgres, a Postgres that will not start, and stopping.
+- **Not yet covered:** `update.sh` would meet the same deadlock only if run while Postgres is down, which now happens only after a boot that failed for some other reason. Start the stack first in that case (`systemctl start family-time`).
+
 ## Consequences
 
 - **Admin is where an owner looks for any setting,** and the docs point there instead of at files.

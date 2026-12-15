@@ -4,6 +4,8 @@ Release notes the app shows on its System page (from Phase 8). One plain line pe
 
 ## 0.15.1
 
+- Family time starts by itself again after the server restarts. Since its settings moved into Admin, a restart could not read them before the database was up, so nothing started; the database now comes up first.
+
 - The nightly backup works again when the server starts it by itself. Its timer gives it no home folder, and the backup tool would not start without one; it now keeps its cache in Family time's own `backups` folder.
 
 - The nightly backup can store the keys again: it had looked for the keys repository's password in the wrong folder. The server check and `measure.sh` now say to use `sudo` when the server keeps its settings readable by root only, instead of saying nothing is deployed.

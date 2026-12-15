@@ -79,7 +79,8 @@ case "$args" in
   *" exec -T postgres psql "*"from ledger_contracts"*) fails nocontract || echo "0x000000000000000000000000000000000000f00d 1 t"; exit 0 ;;
   *" exec -T postgres psql "*"from ledger_tx"*) echo "mined 10"; exit 0 ;;
   " system df ") printf 'TYPE TOTAL ACTIVE SIZE RECLAIMABLE\nImages 4 3 1.2GB 300MB (25%%)\nBuild Cache 40 0 2.5GB 2.5GB\n'; exit 0 ;;
-  *" ps --status running -q postgres "*) fails pgdown || echo 3f2a1b; exit 0 ;;
+  # $SHIM_COLD=1: a cold boot, Postgres down until stack.sh starts it (15 December).
+  *" ps --status running -q postgres "*) { [ "${SHIM_COLD:-0}" = 1 ] && [ ! -e "$SHIM_LOG.pgup" ]; } && exit 0; fails pgdown || echo 3f2a1b; exit 0 ;;
   *" exec -T postgres pg_dump "*) fails dump && exit 1; head -c "${SHIM_DUMP_BYTES:-20000}" /dev/zero | tr '\0' 'x'; exit 0 ;;
   *" exec -T postgres pg_restore --list "*)
     cat > /dev/null
@@ -92,6 +93,9 @@ case "$args" in
   *" volume inspect "*) [[ " ${SHIM_VOLUMES:-} " == *" ${*: -1} "* ]]; exit $? ;;
   *" --entrypoint tar "* | *" --entrypoint sh "*) fails copy && exit 1; exit 0 ;;
   *" stop besu "* | *" start besu "* | *" stop api worker "* | *" stop adguard "*) exit 0 ;;
+  # The live stack's Postgres, started alone by stack.sh (`pgstart` fails it); then the drill's.
+  *" -f deploy/compose.yml up -d --wait postgres "*) fails pgstart && exit 1; touch "$SHIM_LOG.pgup"; exit 0 ;;
+  *" -f deploy/compose.yml stop "*) exit 0 ;;
   *" up -d --wait postgres "*) fails scratch && exit 1; exit 0 ;;
   *" down -v --remove-orphans "*) exit 0 ;;
   *" exec -T postgres pg_restore "*) fails pgrestore && exit 1; exit 0 ;;
