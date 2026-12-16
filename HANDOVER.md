@@ -27,15 +27,20 @@ Written 15 December 2026 by the outgoing build session, because the laptop it ra
 
 The server is an arm64 cloud VM reached over a VPN. AdGuard runs on home hardware, a proxy at home sits in front, and deploys go through Home Services' `g2-oracle-update family-time`. Deploy outside 08:00 to 18:00 on work days, and not while anyone is on the game server.
 
-1. **Deploy the latest `phase-9` commit.** Then Home Ops proves the cold-boot fix with a controlled reboot. The stack must come back by itself, with `/readyz` answering 200. This is Home Ops' request R-17, which still needs its commit id: see below.
-2. **`sudo systemctl start family-time-backup`**, the service itself, not the script by hand. Then check `systemctl status` and `journalctl` for a snapshot id and exit 0. The nightly backup failed on 12 and 13 December (no `HOME` under systemd), so the newest snapshot is from 11 December. A manual `pg_dump` from 9 December is being kept until a backup succeeds. Home Ops then pulls the snapshot home and clears the backup alert. The linked session "Home Ops" sent this as R-3, and it was answered "done", with these steps.
-3. **`sudo ./scripts/verify.sh`.** It needs `sudo`, because `deploy/.state` is root-only there. The only expected FAIL is the public address from the VM.
-4. **`sudo ./scripts/restore.sh`**, without `--live`, ending "drill passed".
-5. **`./scripts/ft.sh practice start`, then `stop`.** Installing `family-time-practice.timer` (`docs/setup/practice.md`) is the owner's choice, and the session must ask the owner first.
+**Done, reported by Home Ops on 16 December (R-21):**
+- **`547f152` is deployed.**
+- **A controlled reboot** at 07:32 brought `family-time.service` up by itself, with no failed units, and `/readyz` answered 200 through the proxy. This proves R-17.
+- **`systemctl start family-time-backup` succeeded,** with snapshot `1202253a`, so the backup works under systemd. This closes R-3.
+- **The lab's reboot check** now fails on any failed unit and needs `/readyz`.
+
+**Still to run, whenever convenient:**
+1. **`sudo ./scripts/verify.sh`.** It needs `sudo`, because `deploy/.state` is root-only there. The only expected FAIL is the public address from the VM.
+2. **`sudo ./scripts/restore.sh`**, without `--live`, ending "drill passed".
+3. **`./scripts/ft.sh practice start`, then `stop`.** Installing `family-time-practice.timer` (`docs/setup/practice.md`) is the owner's choice, and the session must ask the owner first.
 
 ## Open questions for the owner
 
-- **Practice family always on?** Home Ops (R-18) found no practice container and its relay failing to resolve, and asked for practice to start with the stack. By design (ADR 0033) it runs only when started, for a few hours, with a fresh family and link each time. So that was answered as working as designed, and the decision left to the owner. Starting it with the stack would reverse ADR 0033: an always-on second app with a link that never changes, and its memory on a shared VM. Do not change it without the owner.
+- **Practice family always on?** Home Ops (R-18) found no practice container and its relay failing to resolve, and asked for practice to start with the stack. By design (ADR 0033) it runs only when started, for a few hours, with a fresh family and link each time. So that was answered as working as designed, and the decision left to the owner. Home Ops has since agreed (R-21), and its audit treats the practice route as on demand. Starting it with the stack would reverse ADR 0033: an always-on second app with a link that never changes, and its memory on a shared VM. Do not change it without the owner.
 
 ## Known gaps, honestly
 
