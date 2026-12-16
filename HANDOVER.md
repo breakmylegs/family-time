@@ -33,10 +33,13 @@ The server is an arm64 cloud VM reached over a VPN. AdGuard runs on home hardwar
 - **`systemctl start family-time-backup` succeeded,** with snapshot `1202253a`, so the backup works under systemd. This closes R-3.
 - **The lab's reboot check** now fails on any failed unit and needs `/readyz`.
 
-**Still to run, whenever convenient:**
-1. **`sudo ./scripts/verify.sh`.** It needs `sudo`, because `deploy/.state` is root-only there. The only expected FAIL is the public address from the VM.
-2. **`sudo ./scripts/restore.sh`**, without `--live`, ending "drill passed".
-3. **`./scripts/ft.sh practice start`, then `stop`.** Installing `family-time-practice.timer` (`docs/setup/practice.md`) is the owner's choice, and the session must ask the owner first.
+**Also done, reported by Home Services on 16 December (R-24): nothing is outstanding on the server.**
+- **`sudo ./scripts/verify.sh`** was all green. It needs `sudo`, because `deploy/.state` is root-only there.
+- **`sudo ./scripts/restore.sh`**, the drill, said "drill passed": 18 of 18 migrations, and the keys repository has a snapshot.
+- **`./scripts/ft.sh practice start --hours 1`** gave the kiosk link on 8181, and the practice site answered through the proxy. `practice stop` removed it and its database.
+- **The lab's audit** now reports the practice route as "practice off (normal unless started)".
+
+**Still the owner's choice:** installing `family-time-practice.timer` (`docs/setup/practice.md`), so Admin's Start and Stop buttons work. Ask the owner first.
 
 ## Open questions for the owner
 
