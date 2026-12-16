@@ -2,6 +2,11 @@
 
 Release notes the app shows on its System page (from Phase 8). One plain line per change, newest first.
 
+## 0.15.2
+
+- In Admin, what you type straight after the page opens is kept. Before, a setting's box could empty itself a moment after you started typing.
+- On Approvals, Undo now puts you back on the card that came back, so a screen reader or keyboard carries on from there. Before, the place could be lost after Undo.
+
 ## 0.15.1
 
 - Family time starts by itself again after the server restarts. Since its settings moved into Admin, a restart could not read them before the database was up, so nothing started; the database now comes up first.

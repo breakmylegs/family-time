@@ -2,14 +2,15 @@
 // praise only, and requests for time. Each collapses on decision, with a 10-second Undo. Suggestions
 // from AI or a connected app sit at the top: approving one is this parent's own change.
 import type { ApprovalItem, Me } from '@family-time/schemas';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useApprovals } from '../economy/data';
 import { HelpButton } from '../help/HelpButton';
 import { Icon } from '../icons';
 import { useToast } from '../toast';
 
-const CHIP_ICON = { money: 'coins', flex: 'star', time: 'clock', praise: 'heart' } as const;
+const ALL_DONE = 'all-done';
+const CHIP_ICON ={ money: 'coins', flex: 'star', time: 'clock', praise: 'heart' } as const;
 
 /** What an approval added, in words: "50p added to Ollie's pocket money". */
 function added(item: Extract<ApprovalItem, { kind: 'completion' }>): string | null {
@@ -36,11 +37,27 @@ export function Approvals({ me }: { me: Me }) {
   for (const [id, { item, at }] of kept) if (!list.some((i) => i.id === id)) list.splice(Math.min(at, list.length), 0, item);
   const showing = list.filter((i) => !gone.has(i.id));
 
+  // Where focus goes once React has drawn the change: a card's id, or ALL_DONE. Focusing on the next
+  // frame instead raced the render after Undo, while the card was still inert, so focus was lost.
+  const focusNext = useRef<string | null>(null);
+  useEffect(() => {
+    const id = focusNext.current;
+    if (!id) return;
+    const el = id === ALL_DONE ? doneRef.current : titles.current.get(id);
+    if (!el) {
+      if (id !== ALL_DONE) focusNext.current = null;
+      return;
+    }
+    if (el.closest('[inert]')) return;
+    focusNext.current = null;
+    el.focus({ preventScroll: true });
+  });
+
   /** Focus moves to the next card, or the one before it, or "All done", never to the page's top. */
   const focusAfter = (id: string) => {
     const at = showing.findIndex((i) => i.id === id);
     const next = showing[at + 1] ?? showing[at - 1];
-    requestAnimationFrame(() => (next ? titles.current.get(next.id) : doneRef.current)?.focus({ preventScroll: true }));
+    focusNext.current = next ? next.id : ALL_DONE;
   };
 
   const decide = async (item: ApprovalItem, action: Action, body: Record<string, unknown>, done: string) => {
@@ -49,8 +66,8 @@ export function Approvals({ me }: { me: Me }) {
     setGone((g) => new Set([...g, item.id]));
     const path = `/api/${item.kind === 'completion' ? 'completions' : item.kind === 'request' ? 'requests' : item.kind === 'question' ? 'rule-asks' : 'proposals'}/${item.id}`;
     const back = () => {
+      focusNext.current = item.id;
       setGone((g) => new Set([...g].filter((x) => x !== item.id)));
-      requestAnimationFrame(() => titles.current.get(item.id)?.focus({ preventScroll: true }));
     };
     try {
       await api('POST', `${path}/${action}`, body);

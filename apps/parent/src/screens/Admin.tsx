@@ -26,7 +26,13 @@ function SettingRow({ s, onSaved }: { s: AdminSetting; onSaved: () => void }) {
   const [draft, setDraft] = useState(shownValue);
   const [problem, setProblem] = useState<string>();
   const [saving, setSaving] = useState(false);
-  useEffect(() => setDraft(shownValue), [shownValue]);
+  // Back to the saved value only when it changes. An effect also ran once after the first paint,
+  // which wiped anything typed in the moment before it.
+  const [synced, setSynced] = useState(shownValue);
+  if (synced !== shownValue) {
+    setSynced(shownValue);
+    setDraft(shownValue);
+  }
   const id = `admin-${s.key}`;
 
   const save = async (value: string | number | null) => {

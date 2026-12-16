@@ -20,7 +20,7 @@ import { answeringModel } from '@family-time/ai/testing';
 import { journal, moodChecks, people, ruleAsks, skills, unmanagedTime } from '@family-time/db';
 import { adguardSync, aiCalls, aiKeys, aiSettings, completionPhotos, devices, helpFeedback, ideas, kioskDevices, ledgerConfirmations, ledgerContracts, ledgerTx, mcpServers, oauthClients, oauthCodes, oauthTokens, overrides, policies, proposals, recordHeartbeat, schedules, serviceGroupMembers, sessionEndings, SETTING_STOPPING_POINT, settings } from '@family-time/db';
 import { activateContract, besuLedger, fakeChain, indexPass, postgresLedger, signerPass, type FakeChain } from '@family-time/ledger';
-import { eq, notInArray } from 'drizzle-orm';
+import { eq, inArray, like, notInArray } from 'drizzle-orm';
 import { testDb } from '@family-time/db/testing';
 import { reconcile } from '@family-time/worker/reconcile';
 import { randomBytes } from 'node:crypto';
@@ -168,6 +168,9 @@ if (demo) {
     await db.delete(settings).where(eq(settings.key, 'mcp'));
     await db.delete(settings).where(eq(settings.key, SETTING_STOPPING_POINT));
     await db.delete(settings).where(eq(settings.key, 'kiosk_words'));
+    // Admin (ADR 0035): every setting back to the server's own, and no practice asked for.
+    await db.delete(settings).where(like(settings.key, 'admin.%'));
+    await db.delete(settings).where(inArray(settings.key, ['practice_request', 'practice_state']));
     await db.delete(helpFeedback);
     // Phase 11: no kiosk PINs, nothing under Me, no estimates or checklist ticks.
     await db.update(people).set({ kioskPinHash: null, ageBand: null, setupDone: [] });
