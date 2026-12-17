@@ -31,12 +31,18 @@ export class FakeAdGuard {
   querylogConfig = { enabled: true, interval: 90 * 86_400_000, anonymize_client_ip: false, ignored: [] as string[] };
   statsConfig = { enabled: true, interval: 86_400_000, ignored: [] as string[] };
   faults: FakeFaults = {};
+  /** Off when someone switches AdGuard's protection off in its own screens. */
+  protectionEnabled = true;
   /** Every write, for tests that check nothing else was touched. */
   writes: string[] = [];
   private server?: Server;
 
-  constructor(options: { configured?: boolean } = {}) {
+  /** What GET /status reports, so tests can play an older or newer AdGuard. */
+  version: string;
+
+  constructor(options: { configured?: boolean; version?: string } = {}) {
     this.configured = options.configured ?? true;
+    this.version = options.version ?? 'v0.107.79';
   }
 
   async start(): Promise<string> {
@@ -64,15 +70,24 @@ export class FakeAdGuard {
     };
 
     if (!this.configured) {
-      if (path === '/install/get_addresses' && req.method === 'GET') return send(200, { web_port: 3000, dns_port: 53, interfaces: {} });
+      if (path === '/install/get_addresses' && req.method === 'GET') return send(200, { interfaces: {}, version: this.version, web_port: 3000, dns_port: 53 });
       if (path === '/install/configure' && req.method === 'POST') {
         this.username = body.username;
         this.password = body.password;
         this.configured = true;
         return send(200);
       }
-      // Real AdGuard redirects every other call to the wizard until it is configured.
-      return send(302);
+      // As the real v0.107.79 answers before setup (ADR 0031, seen with curl): its install page and
+      // assets are served; everything else is `302 Found` to the relative "install.html", which Go
+      // resolves against the request's folder. So /control/status points at /control/install.html,
+      // which redirects to itself forever.
+      if (url.pathname.startsWith('/install.') || url.pathname.startsWith('/assets/')) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end('<!doctype html><title>Setup AdGuard Home</title>');
+      }
+      const location = `${url.pathname.slice(0, url.pathname.lastIndexOf('/') + 1)}install.html`;
+      res.writeHead(302, { 'content-type': 'text/html; charset=utf-8', location });
+      return res.end(`<a href="${location}">Found</a>.\n\n`);
     }
 
     const expected = `Basic ${Buffer.from(`${this.username}:${this.password}`).toString('base64')}`;
@@ -81,7 +96,7 @@ export class FakeAdGuard {
     const route = `${req.method} ${path}`;
     switch (route) {
       case 'GET /status':
-        return send(200, { version: 'v0.107.79', running: true, protection_enabled: true });
+        return send(200, { version: this.version, running: true, protection_enabled: this.protectionEnabled });
       case 'GET /clients':
         return send(200, { clients: this.clients.length ? structuredClone(this.clients) : null, auto_clients: [], supported_tags: [] });
       case 'POST /clients/add': {
@@ -102,10 +117,36 @@ export class FakeAdGuard {
         if (!this.faults.dropUpdates) this.clients[i] = structuredClone(body.data);
         return send(200);
       }
+      case 'POST /clients/delete': {
+        const i = this.clients.findIndex((c) => c.name === body.name);
+        if (i === -1) return send(400, `client "${body.name}" not found`);
+        this.writes.push(route);
+        this.clients.splice(i, 1);
+        return send(200);
+      }
       case 'GET /blocked_services/all':
         return send(200, { blocked_services: FAKE_SERVICES, groups: [{ id: 'video' }, { id: 'gaming' }, { id: 'social_network' }] });
       case 'GET /filtering/status':
         return send(200, { enabled: true, interval: 24, user_rules: this.userRules, filters: this.filters, whitelist_filters: null });
+      case 'GET /filtering/check_host': {
+        // Simple rules only: `||domain^` and `@@||domain^`, with an optional $client, matching the
+        // domain and the ones above it. An allow rule wins, as in AdGuard.
+        const name = (url.searchParams.get('name') ?? '').toLowerCase();
+        const who = url.searchParams.get('client');
+        const clientName = who ? this.clients.find((c) => c.ids.includes(who))?.name : undefined;
+        const parents = name.split('.').map((_, i, all) => all.slice(i).join('.'));
+        const applies = (rule: string) => {
+          const m = /^(@@)?\|\|([a-z0-9.-]+)\^(?:\$client='([^']+)')?$/i.exec(rule.trim());
+          if (!m || !parents.includes(m[2]!.toLowerCase())) return undefined;
+          if (m[3] && m[3] !== clientName) return undefined;
+          return m[1] ? 'allow' : 'block';
+        };
+        const allow = this.userRules.find((r) => applies(r) === 'allow');
+        if (allow) return send(200, { reason: 'NotFilteredWhiteList', rules: [{ text: allow, filter_list_id: 0 }] });
+        const block = this.userRules.find((r) => applies(r) === 'block');
+        if (block) return send(200, { reason: 'FilteredBlackList', rules: [{ text: block, filter_list_id: 0 }] });
+        return send(200, { reason: 'NotFilteredNotFound', rules: [] });
+      }
       case 'POST /filtering/set_rules':
         this.writes.push(route);
         this.userRules = [...body.rules];

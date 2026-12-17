@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Fake docker for scripts/test/verify-ops.sh (backup.sh, restore.sh, verify.sh). Records every call
+# in $SHIM_LOG and fails the steps named in $SHIM_FAIL (comma-separated):
+#   pgdown dump list copy scratch pgrestore ready api
+# $SHIM_DUMP_BYTES is the dump's size. $SHIM_VOLUMES lists the volumes that exist. $SHIM_MISSING
+# lists tables the restored database lacks. $SHIM_MIGRATIONS is how many migrations it has applied.
+# $SHIM_COMMIT is what /version says.
+set -u
+echo "docker $*" >> "$SHIM_LOG"
+fails() { [[ ",${SHIM_FAIL:-}," == *",$1,"* ]]; }
+args=" $* "
+
+# Like the real `docker compose exec`, the drill's calls read whatever waits on standard input, and
+# this records it, so a case can prove restore.sh gives them /dev/null (ADR 0034).
+if [[ "$args" == *" -p family-time-restore "* ]] && IFS= read -r -t 1 stdin_line; then
+  echo "drill read stdin: $stdin_line" >> "$SHIM_LOG"
+fi
+
+case "$args" in
+  # practice sync (ADR 0035): what Admin asked ($SHIM_PRACTICE_REQUEST), and the answer it records.
+  *"/cli.js practice-request "*) [ -n "${SHIM_PRACTICE_REQUEST:-}" ] && echo "$SHIM_PRACTICE_REQUEST"; exit 0 ;;
+  *"/cli.js practice-state "*) { cat; echo; } >> "$SHIM_LOG.state"; exit 0 ;;
+  # Settings set in Admin (ADR 0035), as the image's CLI prints them: $SHIM_ADMIN_ENV, one per line.
+  *"/cli.js deploy-settings "*)
+    # `adminread`: the read fails, saying why, as Docker or the CLI would.
+    if fails adminread; then echo "Error response from daemon: no such image: family-time:abc123def456" >&2; exit 1; fi
+    [ -n "${SHIM_ADMIN_ENV:-}" ] && printf '%s\n' "$SHIM_ADMIN_ENV"; exit 0 ;;
+  # restore.sh --live (ADR 0034): the restore into a database of its own (`livepgrestore` fails it).
+  *" exec -T postgres pg_restore -U family_time -d family_time_restoring "*) cat > /dev/null; fails livepgrestore && exit 1; exit 0 ;;
+  # scripts/measure.sh. $SHIM_BLOCK is the chain's height, $SHIM_CHAIN_BYTES its folder's size.
+  " version --format "*) echo 29.1.0; exit 0 ;;
+  " compose version --short ") echo 2.40.0; exit 0 ;;
+  # scripts/practice.sh (ADR 0033). The practice service's settings are recorded, so a case can
+  # check the key's hash; `practiceup` makes it fail to start.
+  # SQL on the postgres database: practice.sh's, and restore.sh --live's swap (`swap` refuses renames).
+  *" exec -T postgres psql -U family_time -d postgres "*)
+    fails swap && [[ "$args" == *" rename to "* ]] && exit 1
+    exit 0 ;;
+  *" rm --stop --force practice "*) exit 0 ;;
+  *" up -d --no-deps --wait practice "*)
+    echo "PRACTICE_KEY_SHA256=${PRACTICE_KEY_SHA256:-} PRACTICE_ENDS_AT=${PRACTICE_ENDS_AT:-} PRACTICE_ORIGIN=${PRACTICE_ORIGIN:-}" >> "$SHIM_LOG.recorded"
+    fails practiceup && exit 1
+    exit 0 ;;
+  *" logs --no-color practice "*) echo "practice: PGDATABASE must be family_time_practice"; exit 0 ;;
+  *" ps --status running -q practice "*) exit 0 ;;
+  # measure.sh --baseline: the containers by name, their main process, their health checks.
+  " ps --filter label=com.docker.compose.project=family-time --format {{.Names}} {{.ID}} ") printf 'family-time-besu-1 c1\nfamily-time-api-1 c3\n'; exit 0 ;;
+  " inspect -f {{.State.Pid}} c1 ") echo 101; exit 0 ;;
+  " inspect -f {{.State.Pid}} c3 ") echo 102; exit 0 ;;
+  *"Config.Healthcheck"*" c1 ") echo "/family-time-besu-1 none"; exit 0 ;;
+  *"Config.Healthcheck"*" c2 ") echo '/family-time-postgres-1 10000000000 ["CMD-SHELL","pg_isready -U family_time -d family_time"]'; exit 0 ;;
+  *" exec -T postgres psql "*"pg_stat_database"*)
+    # Twice: before and after the baseline, a minute's worth apart at the rates below.
+    n=$(cat "$SHIM_LOG.pg" 2>/dev/null || echo 0); echo $((n + 1)) > "$SHIM_LOG.pg"
+    if [ "$n" = 0 ]; then printf 'xact 1000\nwal 1048576\npublic.heartbeat 10\npgboss.job 100\npublic.people 5\n'
+    else printf 'xact 1001\nwal 1049600\npublic.heartbeat 11\npgboss.job 101\npublic.people 5\n'; fi
+    exit 0 ;;
+  *" exec -T postgres psql "*"from pgboss.job"*) printf 'heartbeat 20\nreconcile 10\n'; exit 0 ;;
+  *" exec -T worker node -e "*"dns_info"*) printf 'mode: bundled\nDNS cache: 4194304 bytes, optimistic true\nfilter lists on: 2, rules 150000, update every 24 h\n'; exit 0 ;;
+  *" ps -q --filter label=com.docker.compose.project=family-time "*) printf 'c1\nc2\n'; exit 0 ;;
+  " inspect -f "*" c1 ") echo "/family-time-besu-1 memory limit 1073741824 bytes, cpus 1000000000 (billionths)"; exit 0 ;;
+  " inspect -f "*" c2 ") echo "/family-time-postgres-1 memory limit 268435456 bytes, cpus 1000000000 (billionths)"; exit 0 ;;
+  *" ps --status running -q besu "*) fails besudown || echo b35u01; exit 0 ;;
+  *" exec -T worker node -e fetch('http://besu:8545'"*) echo "${SHIM_BLOCK:-42}"; exit 0 ;;
+  " stats --no-stream --format "*)
+    printf 'family-time-besu-1 612.5MiB / 1GiB 1.50%%\nfamily-time-postgres-1 48.25MiB / 256MiB 0.10%%\nfamily-time-api-1 1.1GiB / 2GiB 0.30%%\n'
+    exit 0 ;;
+  " stats --format "*)
+    printf '\033[2J\033[Hfamily-time-besu-1 600MiB / 1GiB 2.00%%\nfamily-time-postgres-1 48MiB / 256MiB 0.20%%\n'
+    printf '\033[2J\033[Hfamily-time-besu-1 610MiB / 1GiB 1.00%%\nfamily-time-postgres-1 49MiB / 256MiB 0.40%%\n'
+    exit 0 ;;
+  *" exec -T besu sh -c grep -o "*) echo '"qbft": { "emptyblockperiodseconds": 3600, "blockperiodseconds": 5, "epochlength": 30000, "requesttimeoutseconds": 10 }'; exit 0 ;;
+  *" exec -T besu sh -c test -e "*) echo yes; exit 0 ;;
+  *" exec -T besu du -sb /opt/besu/data/chain "*) printf '%s\t/opt/besu/data/chain\n' "${SHIM_CHAIN_BYTES:-5000000}"; exit 0 ;;
+  *" exec -T postgres psql "*"pg_database_size"*) echo "${SHIM_PG_BYTES:-9000000}"; exit 0 ;;
+  *" exec -T postgres psql "*"pg_stat_activity"*) echo 12; exit 0 ;;
+  *" exec -T postgres psql "*"pg_settings"*) echo "jit=off, max_connections=40, shared_buffers=81928kB"; exit 0 ;;
+  *" exec -T postgres psql "*"pg_total_relation_size"*) printf 'ledger_entries 1048576\njob 524288\n'; exit 0 ;;
+  *" exec -T postgres psql "*"from ledger_contracts"*) fails nocontract || echo "0x000000000000000000000000000000000000f00d 1 t"; exit 0 ;;
+  *" exec -T postgres psql "*"from ledger_tx"*) echo "mined 10"; exit 0 ;;
+  " system df ") printf 'TYPE TOTAL ACTIVE SIZE RECLAIMABLE\nImages 4 3 1.2GB 300MB (25%%)\nBuild Cache 40 0 2.5GB 2.5GB\n'; exit 0 ;;
+  # $SHIM_COLD=1: a cold boot, Postgres down until stack.sh starts it (15 December).
+  *" ps --status running -q postgres "*) { [ "${SHIM_COLD:-0}" = 1 ] && [ ! -e "$SHIM_LOG.pgup" ]; } && exit 0; fails pgdown || echo 3f2a1b; exit 0 ;;
+  *" exec -T postgres pg_dump "*) fails dump && exit 1; head -c "${SHIM_DUMP_BYTES:-20000}" /dev/zero | tr '\0' 'x'; exit 0 ;;
+  *" exec -T postgres pg_restore --list "*)
+    cat > /dev/null
+    for t in households people ledger_entries audit_events; do
+      fails list && [ "$t" = ledger_entries ] && continue
+      echo "1; 2615 1 TABLE DATA public $t family_time"
+    done
+    echo "2; 2615 2 TABLE DATA drizzle __drizzle_migrations family_time"
+    exit 0 ;;
+  *" volume inspect "*) [[ " ${SHIM_VOLUMES:-} " == *" ${*: -1} "* ]]; exit $? ;;
+  *" --entrypoint tar "* | *" --entrypoint sh "*) fails copy && exit 1; exit 0 ;;
+  *" stop besu "* | *" start besu "* | *" stop api worker "* | *" stop adguard "*) exit 0 ;;
+  # The live stack's Postgres, started alone by stack.sh (`pgstart` fails it); then the drill's.
+  *" -f deploy/compose.yml up -d --wait postgres "*) fails pgstart && exit 1; touch "$SHIM_LOG.pgup"; exit 0 ;;
+  *" -f deploy/compose.yml stop "*) exit 0 ;;
+  *" up -d --wait postgres "*) fails scratch && exit 1; exit 0 ;;
+  *" down -v --remove-orphans "*) exit 0 ;;
+  *" exec -T postgres pg_restore "*) fails pgrestore && exit 1; exit 0 ;;
+  *" exec -T postgres psql "*)
+    sql=${*: -1}
+    table=${sql##* }
+    [[ " ${SHIM_MISSING:-} " == *" $table "* ]] && exit 1
+    # Missing only from the database --live restored into, so the drill before it still passes.
+    [[ "$args" == *" -d family_time_restoring "* && " ${SHIM_MISSING_LIVE:-} " == *" $table "* ]] && exit 1
+    if [ "$table" = drizzle.__drizzle_migrations ]; then echo "${SHIM_MIGRATIONS:-12}"; else echo 3; fi
+    exit 0 ;;
+  *"/cli.js backup-recorded "*) echo "${*#*cli.js }" >> "$SHIM_LOG.recorded"; exit 0 ;;
+  *" exec -T api node -e "*)
+    fails api && exit 3
+    case "$args" in
+      *"/healthz'"*) printf '200\n{"status":"ok"}\n' ;;
+      *"/readyz'"*)
+        if fails ready; then printf '503\n{"status":"not_ready","checks":[{"name":"worker","ok":false,"detail":"no heartbeat yet","ms":1}]}\n'
+        else printf '200\n{"status":"ready","checks":[]}\n'; fi ;;
+      *"/version'"*) printf '200\n{"app":"family-time","commit":"%s"}\n' "${SHIM_COMMIT:-${IMAGE_TAG:-}}" ;;
+    esac
+    exit 0 ;;
+  *" up -d "*) exit 0 ;;
+esac
+echo "fake docker: no rule for: $*" >&2
+exit 99

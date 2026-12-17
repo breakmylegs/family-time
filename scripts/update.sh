@@ -8,11 +8,13 @@
 # path and follows it; Ctrl-C stops the following, not the deploy. `-f` runs in the foreground.
 #
 # Steps
-#   1  preflight   on a branch with an upstream, clean tree, secrets, Docker and the proxy network
+#   1  preflight   on a branch with an upstream, clean tree, secrets, Docker, the proxy network, and
+#                  an external AdGuard reachable, with a working login and a supported version
 #   2  lock        one deploy at a time
 #   3  pull        fast-forward to origin/<branch>; if this script changed, re-run the new one
 #   4  build       the test image and the runtime image, tagged with the commit
-#   5  gate        the whole gate inside the test image, with no network
+#   5  gate        the whole gate inside the test image, with no network, then the new image's
+#                  entrypoint under compose.yml's own settings, with dummy secrets (ADR 0030)
 #   6  pg tests    the real-Postgres tests in a throwaway Compose project
 #   7  snapshot    pg_dump of the live database, checked for size
 #   8  migrate     additive migrations only, so the running version keeps working
@@ -124,7 +126,49 @@ deploy() {
   [ -z "$(git status --porcelain --untracked-files=no)" ] || fail "$EXIT_PREFLIGHT" "the checkout has local changes. Deploy only what is on origin: git status"
   [ -s secrets/postgres_password ] || fail "$EXIT_PREFLIGHT" "secrets are missing. Run ./scripts/init.sh first"
   # Added in later versions; init.sh is safe to run again and only adds what is missing.
-  [ -s secrets/adguard_password ] && [ -s deploy/.state/network.env ]     || fail "$EXIT_PREFLIGHT" "this version needs new setup (the AdGuard password and the LAN address). Run ./scripts/init.sh again"
+  [ -s secrets/adguard_password ] && [ -s secrets/vapid_private.pem ] && [ -s secrets/vapid_public.txt ] && [ -s secrets/ledger_signer_key ] && [ -s secrets/besu_node_key ] && [ -s secrets/master_key ] \
+    || fail "$EXIT_PREFLIGHT" "this version needs new setup (the AdGuard password, the alerts keys, the ledger keys and the master key). Run ./scripts/init.sh again"
+  # Owner sign-in through a sign-in service is optional: an empty secret file is off, and Compose needs the file.
+  [ -e secrets/oidc_client_secret ] || (umask 077 && : > secrets/oidc_client_secret)
+  # The same for AdGuard's certificate, used only when the owner trusts a self-signed one.
+  [ -e secrets/adguard_ca.pem ] || (umask 077 && : > secrets/adguard_ca.pem)
+  # Settings set in the app's Admin (ADR 0035), read through the version running now. They win over
+  # the files in deploy/.state, which stay only as the fallback.
+  admin_settings_read "$(state_read current)"
+  [ -n "$FT_ADMIN_ENV" ] && log "settings from Admin: $(printf '%s' "$FT_ADMIN_ENV" | cut -d= -f1 | tr '\n' ' ')"
+  # The address the kiosk is published on: from Admin, or init.sh's network.env before the first
+  # deploy has moved it there.
+  [ -s deploy/.state/network.env ] || admin_has LAN_IP \
+    || fail "$EXIT_PREFLIGHT" "Family time doesn't know the server's address for kiosks. Set it in Admin, under Network and addresses, or on a new server run ./scripts/init.sh"
+  # Which AdGuard (ADR 0022): the household's own on the home network, or the bundled one.
+  local ag_rc=0 ag_says
+  load_adguard_env 2>"$FT_LOG.adguard" || ag_rc=$?
+  if [ "$ag_rc" = 1 ]; then
+    rm -f "$FT_LOG.adguard"
+    fail "$EXIT_PREFLIGHT" "this version needs to know which AdGuard to use: your own on the home network, or the bundled one. Run ./scripts/init.sh again (docs/setup/network.md)"
+  elif [ "$ag_rc" != 0 ]; then
+    ag_says=$(cat "$FT_LOG.adguard")
+    rm -f "$FT_LOG.adguard"
+    fail "$EXIT_PREFLIGHT" "$ag_says"
+  fi
+  rm -f "$FT_LOG.adguard"
+  if [ "$ADGUARD_MODE" = external ] && admin_has ADGUARD_PASSWORD_IN_ADMIN; then
+    # Set in Admin and sealed for the worker (ADR 0035), the password is not on this server to try.
+    # The worker signs in after the update, and says in the app if the login is refused.
+    log "AdGuard's password is set in Admin, so the worker signs in to $ADGUARD_URL after the update, and the app says so if the login is refused"
+  elif [ "$ADGUARD_MODE" = external ]; then
+    command -v curl >/dev/null || fail "$EXIT_PREFLIGHT" "curl is not installed, so the AdGuard at $ADGUARD_URL cannot be checked. Run: sudo apt install curl"
+    ag_says=$(adguard_check) || fail "$EXIT_PREFLIGHT" "$ag_says"
+    [ -n "$ag_says" ] && log "note: ${ag_says#warn }"
+    log "AdGuard at $ADGUARD_URL: reachable, login works, version supported"
+    if [[ "$ADGUARD_URL" == http://* ]]; then
+      log "warning: $ADGUARD_URL is plain http, so the AdGuard password crosses the network unencrypted. Prefer https, a Family time user with its own password, and a wired network (docs/setup/network.md)"
+    fi
+  else
+    log "AdGuard: the bundled one, started with the stack"
+  fi
+  # Never while a backup has Besu stopped or a restore is replacing the database.
+  [ ! -e .deploy/backup.lock ] || fail "$EXIT_LOCKED" "a backup or restore is running (.deploy/backup.lock). Try again when it has finished"
   local proxy_net=${PROXY_NETWORK:-proxy_net}
   docker network inspect "$proxy_net" >/dev/null 2>&1 \
     || fail "$EXIT_PREFLIGHT" "Docker network $proxy_net does not exist. It is the network your Caddy uses: docker network create $proxy_net"
@@ -151,7 +195,10 @@ deploy() {
   else
     local before after
     before=$(cat scripts/update.sh scripts/lib/deploy-lib.sh | sha256sum)
-    run_logged git fetch --quiet origin "$branch" || fail "$EXIT_PULL" "git fetch failed"
+    # The repository is public: no credentials are needed, and git must never wait for a password
+    # nobody can type in the background. A stale token in ~/.git-credentials fails here, fast.
+    GIT_TERMINAL_PROMPT=0 run_logged git fetch --quiet origin "$branch" \
+      || fail "$EXIT_PULL" "git fetch failed. If the log says the credentials were refused, remove the old GitHub token (docs/setup/server.md, A server set up before the repository was public)"
     run_logged git merge --ff-only "origin/$branch" || fail "$EXIT_PULL" "cannot fast-forward to origin/$branch"
     after=$(cat scripts/update.sh scripts/lib/deploy-lib.sh | sha256sum)
     if [ "$before" != "$after" ]; then
@@ -185,11 +232,19 @@ deploy() {
   log "5/11 gate in the test image"
   run_logged docker run --rm --network none "family-time:test-$tag" \
     || fail "$EXIT_GATE" "the gate failed. Nothing live changed"
+  # The tests run without compose.yml's capabilities, read-only root and tmpfs; the stack does not
+  # (ADR 0030). So the new image's own entrypoint is tried under exactly those settings, with dummy
+  # secrets, before anything live changes.
+  log "5/11 start-up check: the new image's entrypoint under compose.yml's own settings"
+  startup_check "$tag" \
+    || fail "$EXIT_GATE" "the new image cannot start under compose.yml's settings (see the start-up check in the log). Nothing live changed"
 
   # 6 real-Postgres tests in a throwaway project
   log "6/11 real-Postgres tests"
   local pg_rc=0
   IMAGE_TAG=$tag run_logged compose_test up --abort-on-container-exit --exit-code-from tests || pg_rc=$?
+  # restore.sh --live into a stack already deployed (ADR 0034), with the real pg_restore.
+  [ "$pg_rc" = 0 ] && { IMAGE_TAG=$tag run_logged compose_test run --rm restore-test < /dev/null || pg_rc=$?; }
   IMAGE_TAG=$tag run_logged compose_test down -v --remove-orphans || true
   [ "$pg_rc" = 0 ] || fail "$EXIT_PGTESTS" "the real-Postgres tests failed. Nothing live changed"
 
@@ -197,14 +252,23 @@ deploy() {
   log "7/11 snapshot"
   if [ -n "$(IMAGE_TAG=${previous:-none} compose ps --status running -q postgres 2>/dev/null)" ]; then
     mkdir -p backups/pre-deploy
-    local dump size
+    local dump size live listed
     dump="backups/pre-deploy/$(date -u +%Y%m%dT%H%M%SZ)-before-$tag.dump"
     IMAGE_TAG=${previous:-none} compose exec -T postgres pg_dump -U family_time -d family_time --format=custom > "$dump" \
       || { rm -f "$dump"; fail "$EXIT_SNAPSHOT" "pg_dump failed"; }
     size=$(wc -c < "$dump")
-    # An empty custom-format dump is still about 1 KB of headers, so anything smaller is broken.
-    [ "$size" -ge 1024 ] || { rm -f "$dump"; fail "$EXIT_SNAPSHOT" "the dump is only $size bytes"; }
-    log "dumped $size bytes to $dump"
+    # Judged by what it holds, not its size (ADR 0031): an empty database's dump is under 1 KB
+    # (904 bytes from pg_dump 18) and is still a good snapshot. It must read back, and list every
+    # table the live database has.
+    IMAGE_TAG=${previous:-none} compose exec -T postgres pg_restore --list < "$dump" > "$dump.list" 2>>"$FT_LOG" \
+      || { rm -f "$dump" "$dump.list"; fail "$EXIT_SNAPSHOT" "the dump ($size bytes) could not be read back with pg_restore --list"; }
+    listed=$(awk '$4 == "TABLE" && $5 != "DATA"' "$dump.list" | wc -l | tr -d ' ')
+    rm -f "$dump.list"
+    live=$(IMAGE_TAG=${previous:-none} compose exec -T postgres psql -U family_time -d family_time -At \
+      -c "select count(*) from pg_tables where schemaname not in ('pg_catalog', 'information_schema')" 2>>"$FT_LOG" | tr -d '[:space:]' || true)
+    [[ "$live" =~ ^[0-9]+$ ]] || { rm -f "$dump"; fail "$EXIT_SNAPSHOT" "could not count the live database's tables to check the dump"; }
+    [ "$listed" -ge "$live" ] || { rm -f "$dump"; fail "$EXIT_SNAPSHOT" "the dump lists $listed tables, but the database has $live"; }
+    log "dumped $size bytes to $dump: $listed tables, read back"
     # Keep the newest ten.
     ls -1t backups/pre-deploy/*.dump 2>/dev/null | tail -n +11 | xargs -r rm -f
   else
@@ -239,6 +303,8 @@ deploy() {
   state_write current "$tag"
   state_write image.env "IMAGE_TAG=$tag"
   prune "$tag" "$(state_read previous)"
+  # The old settings files, into Admin (ADR 0035), now the new version is up and answering.
+  admin_import_files "$tag"
   log "deployed $tag"
 }
 
@@ -246,7 +312,31 @@ deploy() {
 # (which calls /readyz) until it is healthy, unhealthy, or three minutes pass. Not `up --wait`,
 # whose handling of a one-shot dependency like migrate has changed between Compose versions.
 start_and_wait() {
-  local tag=$1 api worker status i
+  local tag=$1 api worker status i profiles others=()
+  # The bundled AdGuard, if chosen, and the optional services the owner has switched on, first:
+  # readiness checks AdGuard. Their images are pinned in compose.yml, not built here, so a rollback
+  # leaves them as they are. Only services whose profile is on: Compose starts any service named
+  # here, profile or not. An external AdGuard is never started or stopped here (ADR 0022).
+  [ "${ADGUARD_MODE:-}" = bundled ] && others+=(adguard)
+  # Moved to an external AdGuard: a bundled one from before would keep answering DNS on this
+  # server with rules nobody updates any more, so it goes (its settings stay in their volume).
+  if [ "${ADGUARD_MODE:-}" = external ]; then
+    local old
+    old=$(docker ps -aq --filter label=com.docker.compose.project=family-time --filter label=com.docker.compose.service=adguard 2>>"$FT_LOG" || true)
+    if [ -n "$old" ]; then
+      log "removing the bundled AdGuard from before: Family time now uses $ADGUARD_URL"
+      # shellcheck disable=SC2086
+      run_logged docker rm -f $old || return 1
+    fi
+  fi
+  # The optional services in force: the files', with Admin's choices laid over (ADR 0035).
+  profiles=$(effective_profiles)
+  [[ ",$profiles," == *,ledger-besu,* ]] && others+=(besu)
+  [[ ",$profiles," == *,ai-local,* ]] && others+=(ollama)
+  # Never a bare `up -d`, which would start every service.
+  if [ "${#others[@]}" -gt 0 ]; then
+    IMAGE_TAG=$tag run_logged compose up -d "${others[@]}" || return 1
+  fi
   IMAGE_TAG=$tag run_logged compose up -d api worker || return 1
   api=$(IMAGE_TAG=$tag compose ps -q api 2>>"$FT_LOG" || true)
   worker=$(IMAGE_TAG=$tag compose ps -q worker 2>>"$FT_LOG" || true)
@@ -293,7 +383,10 @@ roll_back() {
   exit "$EXIT_ROLLBACK_FAILED"
 }
 
-# prune KEEP...: removes family-time images except the tags given, and every test image.
+# prune KEEP...: removes family-time images except the tags given, and every test image. Then
+# the layers nothing uses any more, and build cache unused for a week (ADR 0028): each build on the
+# server adds to both, and neither went before. A week keeps the dependency store and recent layers,
+# so the next build does not download everything again. Never volumes, never a running image.
 prune() {
   local keep=" $* " t
   while read -r t; do
@@ -303,6 +396,8 @@ prune() {
       *) run_logged docker image rm "family-time:$t" || true ;;
     esac
   done < <(docker image ls family-time --format '{{.Tag}}' 2>/dev/null)
+  run_logged docker image prune --force || true
+  run_logged docker builder prune --force --filter until=168h || true
 }
 
 main "$@"

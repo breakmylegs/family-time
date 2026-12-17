@@ -1,6 +1,6 @@
 {
   "name": "family-time",
-  "version": "0.3.0",
+  "version": "0.15.2",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.34.9",
@@ -16,6 +16,7 @@
     "check:dashes": "node scripts/check-dashes.mjs",
     "check:secrets": "node scripts/check-secrets.mjs",
     "test:deploy": "bash scripts/test/verify-deploy.sh",
+    "test:ops": "bash scripts/test/verify-ops.sh",
     "gate:full": "node scripts/gate.mjs --with-deploy"
   },
   "devDependencies": {

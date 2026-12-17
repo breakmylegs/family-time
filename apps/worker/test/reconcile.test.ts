@@ -1,6 +1,6 @@
-import { AdGuard, BEGIN, BYPASS_RULES, END } from '@family-time/adguard-client';
+import { AdGuard, BEGIN, BYPASS_RULES, END, SETTING_ADGUARD_SCOPE } from '@family-time/adguard-client';
 import { FakeAdGuard } from '@family-time/adguard-client/fake';
-import { adguardSync, overrides, settings } from '@family-time/db';
+import { adguardSync, devices, overrides, settings } from '@family-time/db';
 import { testDb, type TestDb } from '@family-time/db/testing';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -66,6 +66,17 @@ describe('reconcile', () => {
     expect(fake.userRules).toContain("||minecraft.net^$client='ft-ollieipad'");
   });
 
+  it("takes away the client of a device removed in Settings, and never anyone else's", async () => {
+    const s = await seedHome(handle.db);
+    await run();
+    fake.clients.push({ name: 'living-room-tv', ids: ['192.168.1.60'] });
+    await handle.db.update(devices).set({ removedAt: FREE_TIME }).where(eq(devices.id, s.ipad.id));
+    expect(await run()).toEqual({ devices: 0, confirmed: 0, failed: 0 });
+    expect(client()).toBeUndefined();
+    expect(fake.clients.map((c) => c.name)).toEqual(['living-room-tv']);
+    expect(fake.userRules).toEqual([BEGIN, END]);
+  });
+
   it('writes nothing when nothing changed', async () => {
     await seedHome(handle.db);
     await run();
@@ -99,6 +110,8 @@ describe('reconcile', () => {
     for (let i = 1; i <= NOT_CONFIRMED_AFTER; i++) {
       const r = await run(new Date(FREE_TIME.getTime() + i * 60_000));
       expect(r.failed).toBe(1);
+      // Reported once, on the run that reaches Not confirmed, so parents get one alert.
+      expect(r.notConfirmed).toEqual(i === NOT_CONFIRMED_AFTER ? [s.ipad.id] : undefined);
       expect(await sync(s.ipad.id)).toMatchObject({ failures: i, state: i < NOT_CONFIRMED_AFTER ? 'pending' : 'not-confirmed', lastError: 'AdGuard does not hold what was written' });
     }
     fake.faults.dropUpdates = false;
@@ -124,5 +137,33 @@ describe('reconcile', () => {
     // Built-in blocking still went through, but the device is not confirmed: Minecraft is not blocked.
     expect(client()?.blocked_services).toEqual(['roblox', 'youtube']);
     expect((await sync(s.ipad.id))?.state).toBe('pending');
+  });
+
+  it("is not confirmed while someone's own allow rule lets a blocked service through, and says which", async () => {
+    const s = await seedHome(handle.db);
+    // Outside Family time's markers, as another setup managing the same AdGuard might write it.
+    fake.userRules = ['@@||roblox.com^'];
+    const r = await run();
+    expect(r).toMatchObject({ devices: 1, confirmed: 0, failed: 1 });
+    expect((await sync(s.ipad.id))?.lastError).toMatch(/allow rule in AdGuard lets roblox\.com through for this device \("@@\|\|roblox\.com\^"\)/);
+    // An allow rule for another device, or none at all, is no finding.
+    fake.userRules = ["@@||roblox.com^$client='ft-someoneelse'"];
+    expect(await run()).toMatchObject({ confirmed: 1, failed: 0 });
+  });
+
+  it("on an AdGuard someone else manages, writes only between markers the owner added, never adding them", async () => {
+    const s = await seedHome(handle.db);
+    await handle.db.insert(settings).values({ householdId: s.hh.id, key: SETTING_ADGUARD_SCOPE, value: 'family-time-only' });
+    // Switched on by an earlier full setup: network-wide, so left out in this mode.
+    await handle.db.insert(settings).values({ householdId: s.hh.id, key: SETTING_BYPASS_RULES, value: true });
+    fake.userRules = ['||theirs.example^'];
+    const r = await run();
+    expect(fake.userRules).toEqual(['||theirs.example^']);
+    expect(r.rulesError).toMatch(/no family-time markers/);
+    expect(r.rulesError).toMatch(/Custom filtering rules/);
+    // Once the owner adds them, our rules go between them and theirs stay where they were.
+    fake.userRules = [BEGIN, END, '||theirs.example^'];
+    await run();
+    expect(fake.userRules).toEqual([BEGIN, "||minecraft.net^$client='ft-ollieipad'", "||mojang.com^$client='ft-ollieipad'", END, '||theirs.example^']);
   });
 });

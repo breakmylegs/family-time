@@ -1,0 +1,13 @@
+# Starts or stops the practice family when the owner asks in Admin (ADR 0035), run every minute by
+# family-time-practice.timer. Does nothing when nothing was asked. Install: see docs/setup/practice.md.
+[Unit]
+Description=Family time practice family, as asked in Admin
+Requires=docker.service
+After=docker.service family-time.service
+
+[Service]
+Type=oneshot
+UMask=0077
+WorkingDirectory=/opt/family-time
+ExecStart=/opt/family-time/scripts/ft.sh practice sync
+TimeoutStartSec=600

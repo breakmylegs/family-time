@@ -1,6 +1,7 @@
 export * as schema from './schema.js';
 export {
   workerHeartbeat,
+  discoveryRequests,
   households,
   settings,
   people,
@@ -20,6 +21,47 @@ export {
   adguardSync,
   usageMinutes,
   querylogCursor,
+  pushSubscriptions,
+  helpFeedback,
+  sessionEndings,
+  ledgerEntries,
+  ledgerContracts,
+  ledgerTx,
+  ledgerConfirmations,
+  LEDGER_TX_STATUSES,
+  type LedgerTxStatus,
+  allowances,
+  reductionPlans,
+  tasks,
+  completions,
+  requests,
+  goals,
+  kioskDevices,
+  kioskPairings,
+  completionPhotos,
+  ideas,
+  reflections,
+  aiSettings,
+  aiKeys,
+  aiCalls,
+  proposals,
+  PROPOSAL_KINDS,
+  oauthClients,
+  oauthCodes,
+  oauthTokens,
+  mcpServers,
+  parentScreenTime,
+  familyChallenges,
+  challengeTicks,
+  journal,
+  skills,
+  ruleAsks,
+  unmanagedTime,
+  moodChecks,
+  LEDGER_KINDS,
+  REWARD_TYPES,
+  type LedgerKind,
+  type RewardType,
   DEVICE_TYPES,
   ROLES,
   INVITE_KINDS,
@@ -30,5 +72,9 @@ export type { Db } from './types.js';
 export { connectionConfig } from './connection.js';
 export { readSecret } from './secrets.js';
 export { migrationsFolder, latestMigrationTag, shippedMigrationCount, appliedMigrationCount } from './migrations.js';
-export { recordHeartbeat, readHeartbeat, heartbeatFresh, HEARTBEAT_STALE_AFTER_MS } from './heartbeat.js';
-export { loadRules } from './control.js';
+export { recordHeartbeat, readHeartbeat, heartbeatFresh, HEARTBEAT_STALE_AFTER_MS, recordChainSeen, CHAIN_STALE_AFTER_MS, recordAdguardSeen, ADGUARD_STALE_AFTER_MS } from './heartbeat.js';
+export { DEFAULT_STOPPING_POINT_MINUTES, loadRules, SETTING_STOPPING_POINT } from './control.js';
+export { loadEconomy, loadRates, DEFAULT_RATES, DEFAULT_ALLOWANCE_MINUTES, SETTING_ECONOMY, type Economy, type Rates } from './economy.js';
+export { lastBackup, maintenance, recordBackup, setMaintenance, SETTING_LAST_BACKUP, SETTING_MAINTENANCE, type LastBackup, type Maintenance } from './ops.js';
+export { AUDIT_DAYS, RETENTION, sweep, type RetentionRule } from './retention.js';
+export { publishSealKey, seal, SEAL_PUBLIC_KEY, sealKeyFrom, sealPublicKey, unseal, unsealedAdminSecret, workerAdguardPassword } from './seal.js';

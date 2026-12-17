@@ -10,9 +10,13 @@
 //
 // One exception protects sleep: an Allow does not beat bedtime unless the parent chose "Through
 // bedtime" (`overridesBedtime`). A Block always wins over everything below it.
+//
+// Stopping points (the pilot's transitions phase): when a planned session or an Allow ends on its
+// own, the block waits a few minutes so the child can reach a natural stopping point. Never into
+// bedtime, school or wind-down, never after a parent ended it early or used Block or Pause on it,
+// and a Pause or a Block still wins.
 
 import { activeBlocks, blocksAround, ruleNameAt, type BlockInterval, type Schedule } from './schedule.js';
-import { clockLabel } from './time.js';
 
 export type State = 'allowed' | 'blocked' | 'paused';
 export type Layer = 'pause' | 'override' | 'schedule' | 'allowed-time' | 'default';
@@ -44,6 +48,8 @@ export interface Override {
   createdByName: string;
   /** Only for allow: keeps working through bedtime. Off unless the parent chose it. */
   overridesBedtime?: boolean;
+  /** A parent ended it before its time (Normal, Undo): no finishing-up time after it. */
+  endedEarly?: boolean;
 }
 
 export interface Grant {
@@ -67,15 +73,26 @@ export interface Rules {
   schedules: Schedule[];
   overrides: Override[];
   grants: Grant[];
+  /** Minutes to reach a natural stopping point after a session or Allow ends. 0 or absent: off. */
+  stoppingPointMinutes?: number;
 }
+
+/** The reason of a decision in finishing-up time, which the kiosk looks for. */
+export const FINISHING_UP = 'Finishing up: time to find a good place to stop.';
 
 export interface Decision {
   state: State;
   layer: Layer;
-  /** A sentence for the parent app, used verbatim. */
+  /** Why, as a sentence for the parent app, used verbatim. The time is in `until`. */
   reason: string;
   /** When this decision next changes, or null when nothing scheduled changes it. */
   until: Date | null;
+  /**
+   * When it next works differently for the child, which is what the parent's "until 19:30" says:
+   * allowed until it is not, paused until the pause ends, blocked until it is allowed. "Blocked"
+   * through free time, wind-down and bed has none, though `until` marks each change of rule.
+   */
+  stateUntil: Date | null;
   /** The override, grant or block behind it, for the app to act on. */
   sourceId?: string;
 }
@@ -112,8 +129,8 @@ function override(rules: Rules, service: Service, at: Date, types: Override['typ
 interface Raw {
   state: State;
   layer: Layer;
-  /** Builds the sentence once `until` is known. */
-  say: (until: string | null) => string;
+  /** Why, without the time: the app shows "Allowed until 19:00" above it, from `until`. */
+  reason: string;
   sourceId?: string;
 }
 
@@ -134,12 +151,12 @@ function decideRaw(rules: Rules, service: Service, at: Date): Raw {
       state: 'paused',
       layer: 'pause',
       sourceId: pause.id,
-      say: (until) => (until ? `Paused by ${pause.createdByName} until ${until}.` : `Paused by ${pause.createdByName} until they resume.`),
+      reason: pause.end ? `Paused by ${pause.createdByName}.` : `Paused by ${pause.createdByName} until someone resumes it.`,
     };
   }
   const routinePause = blocks.find((b) => b.type === 'pause');
   if (routinePause) {
-    return { state: 'paused', layer: 'pause', say: (until) => `${blockName(routinePause)}. Everything is paused${until ? ` until ${until}` : ''}.` };
+    return { state: 'paused', layer: 'pause', reason: `${blockName(routinePause)}. Everything is paused.` };
   }
 
   // 2. Parent override (an Allow gives way to bedtime unless it was made to run through it)
@@ -151,18 +168,21 @@ function decideRaw(rules: Rules, service: Service, at: Date): Raw {
       state: parentOverride.type === 'allow' ? 'allowed' : 'blocked',
       layer: 'override',
       sourceId: parentOverride.id,
-      say: (until) => `${parentOverride.createdByName} ${verb}${until ? ` until ${until}` : ' until they set it back'}.`,
+      reason: `${parentOverride.createdByName} ${verb}.`,
     };
   }
 
   // 3. Schedule blocks
-  if (bed) return { state: 'blocked', layer: 'schedule', say: (until) => `Bedtime${until ? ` until ${until}` : ''}.` };
+  if (bed) return { state: 'blocked', layer: 'schedule', reason: 'Bedtime.' };
   const school = blocks.find((b) => b.type === 'school');
-  if (school) return { state: 'blocked', layer: 'schedule', say: (until) => `${blockName(school)}${until ? ` until ${until}` : ''}.` };
+  if (school) return { state: 'blocked', layer: 'schedule', reason: `${blockName(school)}.` };
   const wind = blocks.find((b) => b.type === 'wind-down');
   if (wind && !policy?.allowedDuringWindDown) {
-    return { state: 'blocked', layer: 'schedule', say: (until) => `${blockName(wind)}. Screens are off${until ? ` until ${until}` : ''}.` };
+    return { state: 'blocked', layer: 'schedule', reason: `${blockName(wind)}. Screens are off.` };
   }
+  // Finishing up: after every block that protects sleep and school, so it never runs into them.
+  const ending = finishingUp(rules, service, at);
+  if (ending) return { state: 'allowed', layer: 'allowed-time', sourceId: ending, reason: FINISHING_UP };
 
   // 4. Allowed time
   const grant = rules.grants
@@ -174,22 +194,44 @@ function decideRaw(rules: Rules, service: Service, at: Date): Raw {
       state: 'allowed',
       layer: 'allowed-time',
       sourceId: grant.id,
-      say: () =>
+      reason:
         grant.source === 'planned'
           ? // No pronoun: V2 serves any family, and a guessed pronoun is worse than none.
-            `${name} planned ${duration(minutes)} of screen time.`
+            `${name} planned ${durationWords(minutes)} of screen time.`
           : `${grant.approvedByName ?? 'A parent'} said yes to ${name}'s request.`,
     };
   }
-  if (policy?.alwaysAllowed) return { state: 'allowed', layer: 'allowed-time', say: () => 'Always allowed.' };
+  if (policy?.alwaysAllowed) return { state: 'allowed', layer: 'allowed-time', reason: 'Always allowed.' };
 
   // 5. Default
-  if (policy?.default === 'allowed') return { state: 'allowed', layer: 'default', say: () => 'Allowed by your family rules.' };
+  if (policy?.default === 'allowed') return { state: 'allowed', layer: 'default', reason: 'Allowed by your family rules.' };
   const rule = ruleNameAt(rules.schedules, rules.childId, at, rules.timeZone);
-  return { state: 'blocked', layer: 'default', say: () => `Not planned today.${rule ? ` Usual ${rule.toLowerCase()} rule.` : ''}` };
+  return { state: 'blocked', layer: 'default', reason: `Not planned today.${rule ? ` Usual ${rule.toLowerCase()} rule.` : ''}` };
 }
 
-function duration(minutes: number): string {
+/** The session or Allow that ended on its own in the last few minutes, if stopping points are on. */
+function finishingUp(rules: Rules, service: Service, at: Date): string | undefined {
+  const grace = (rules.stoppingPointMinutes ?? 0) * 60_000;
+  if (grace <= 0) return undefined;
+  const t = at.getTime();
+  const within = (end: Date | null) => end !== null && end.getTime() <= t && t < end.getTime() + grace;
+  // A parent who used Block or Pause on it while it ran meant it to stop: no extra minutes after.
+  const stopped = (start: Date, end: Date) =>
+    rules.overrides.some(
+      (o) => o.childId === rules.childId && (o.type === 'block' || o.type === 'pause') && (o.type === 'pause' || targets(o.target, service)) && o.start.getTime() < end.getTime() && (o.end === null || o.end.getTime() > start.getTime()),
+    );
+  const session = rules.grants
+    .filter((g) => g.childId === rules.childId && (g.status === 'active' || g.status === 'scheduled' || g.status === 'ended') && targets(g.target, service) && within(g.end) && !stopped(g.start, g.end))
+    .sort((a, b) => b.end.getTime() - a.end.getTime())[0];
+  if (session) return session.id;
+  const allow = rules.overrides
+    .filter((o) => o.childId === rules.childId && o.type === 'allow' && !o.endedEarly && targets(o.target, service) && within(o.end) && !stopped(o.start, o.end!))
+    .sort((a, b) => b.end!.getTime() - a.end!.getTime())[0];
+  return allow?.id;
+}
+
+/** "30 minutes", "1 hour", "1 hour 30 minutes". */
+export function durationWords(minutes: number): string {
   if (minutes % 60 === 0) return minutes === 60 ? '1 hour' : `${minutes / 60} hours`;
   if (minutes > 60) return `${Math.floor(minutes / 60)} hour${minutes >= 120 ? 's' : ''} ${minutes % 60} minutes`;
   return `${minutes} minutes`;
@@ -205,13 +247,17 @@ function boundaries(rules: Rules, at: Date): number[] {
     const x = d.getTime();
     if (x > t && x <= limit) out.add(x);
   };
+  const grace = (rules.stoppingPointMinutes ?? 0) * 60_000;
+  const after = (d: Date | null) => (d && grace > 0 ? new Date(d.getTime() + grace) : null);
   for (const o of rules.overrides) if (o.childId === rules.childId) {
     add(o.start);
     add(o.end);
+    if (o.type === 'allow' && !o.endedEarly) add(after(o.end));
   }
   for (const g of rules.grants) if (g.childId === rules.childId) {
     add(g.start);
     add(g.end);
+    add(after(g.end));
   }
   for (const b of blocksAround(rules.schedules, rules.childId, at, rules.timeZone, 1, 2)) {
     add(b.start);
@@ -226,18 +272,24 @@ export function decide(rules: Rules, serviceId: string, at: Date): Decision {
   if (!service) throw new Error(`Unknown service ${serviceId}`);
   const now = decideRaw(rules, service, at);
   let until: Date | null = null;
+  let stateUntil: Date | null = null;
   for (const b of boundaries(rules, at)) {
     const next = decideRaw(rules, service, new Date(b));
-    if (next.state !== now.state || next.layer !== now.layer || next.sourceId !== now.sourceId) {
-      until = new Date(b);
+    if (!until && (next.state !== now.state || next.layer !== now.layer || next.sourceId !== now.sourceId)) until = new Date(b);
+    // The session's own end is what parent and child agreed: finishing-up time after it is shown
+    // as it happens, not folded into "allowed until".
+    const differs = now.state === 'blocked' ? next.state === 'allowed' : next.state !== now.state || (next.reason === FINISHING_UP && now.reason !== FINISHING_UP);
+    if (differs) {
+      stateUntil = new Date(b);
       break;
     }
   }
   return {
     state: now.state,
     layer: now.layer,
-    reason: now.say(until ? clockLabel(until, at, rules.timeZone) : null),
+    reason: now.reason,
     until,
+    stateUntil,
     ...(now.sourceId ? { sourceId: now.sourceId } : {}),
   };
 }

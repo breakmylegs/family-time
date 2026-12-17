@@ -29,6 +29,104 @@
       "when": 1793091176695,
       "tag": "0003_control",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793096292082,
+      "tag": "0004_parent_app",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793392340909,
+      "tag": "0005_override_undo",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793440967494,
+      "tag": "0006_economy",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1793441057601,
+      "tag": "0007_ledger_triggers",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1793457681984,
+      "tag": "0008_besu_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1793474944581,
+      "tag": "0009_kiosk",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1793484076207,
+      "tag": "0010_ai_and_mcp",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1793522458907,
+      "tag": "0011_audit_retention",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1794149734807,
+      "tag": "0012_kiosk_pin",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1794161243368,
+      "tag": "0013_whole_family",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1794162594560,
+      "tag": "0014_removed_devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1794164256684,
+      "tag": "0015_chain_seen",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1794689068486,
+      "tag": "0016_enhancements",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795421631185,
+      "tag": "0017_adguard_via_worker",
+      "breakpoints": true
     }
   ]
 }

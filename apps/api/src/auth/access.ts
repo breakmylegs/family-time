@@ -1,4 +1,4 @@
-import type { Db } from '@family-time/db';
+import { maintenance, type Db } from '@family-time/db';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../audit.js';
 import { HEALTH_PATHS } from '../logging.js';
@@ -13,9 +13,10 @@ import { sameToken } from './tokens.js';
  * Who may call a route:
  * - `public`: anyone. Health checks, sign-in, invite redemption.
  * - `session`: any signed-in person.
+ * - `token`: no session and no cookies; the route checks its own bearer token or OAuth grant (MCP).
  * - a capability: a signed-in person whose role has it.
  */
-export type Access = 'public' | 'session' | Capability;
+export type Access = 'public' | 'session' | 'token' | Capability;
 
 declare module 'fastify' {
   interface FastifyContextConfig {
@@ -28,6 +29,23 @@ declare module 'fastify' {
 }
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+/**
+ * Still work in maintenance mode: signing in and out, and Control. A parent can always Allow, Block,
+ * Pause, Resume or go back to Normal, because that is what keeps a child's evening right.
+ */
+const MAINTENANCE_EXEMPT = new Set([
+  '/api/auth/login/options',
+  '/api/auth/login/verify',
+  '/api/auth/logout',
+  '/api/auth/oidc/unlink',
+  '/api/children/:id/overrides',
+  '/api/children/:id/overrides/:overrideId/end',
+  '/api/children/:id/normal',
+  '/api/children/:id/normal/undo',
+  '/api/children/:id/resume',
+  '/api/children/:id/resume/undo',
+]);
+export const MAINTENANCE_DETAIL = 'Family time is being worked on, so this change waits until it is done. Allow, Block and Pause on Control still work.';
 
 export interface AccessDeps {
   db: Db;
@@ -66,6 +84,17 @@ export function registerAccess(app: FastifyInstance, deps: AccessDeps): void {
         return reply.code(429).header('retry-after', String(decision.retryAfterSeconds)).send({ error: 'too_many_requests' });
       }
     }
+
+    // Maintenance mode (ADR 0017): reading works, changing waits.
+    if (!SAFE_METHODS.has(request.method) && !MAINTENANCE_EXEMPT.has(request.routeOptions.url ?? '')) {
+      const householdId = request.auth?.person.householdId ?? (await theHousehold(deps.db))?.id;
+      const m = householdId ? await maintenance(deps.db, householdId) : null;
+      if (m?.on) return reply.code(503).send({ error: 'maintenance', detail: m.message ? `${m.message.replace(/[.!?]?$/, '.')} This change waits until then. Allow, Block and Pause on Control still work.` : MAINTENANCE_DETAIL });
+    }
+
+    // Bearer routes never read cookies, so a session cookie can never ride along on them, and they
+    // are called by apps, not pages, so there is no Origin to check.
+    if (access === 'token') return;
 
     const cookies = parseCookies(request.headers.cookie);
     const rawSession = cookies[SESSION_COOKIE];

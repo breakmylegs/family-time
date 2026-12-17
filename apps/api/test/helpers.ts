@@ -4,6 +4,7 @@ import { testDb, type TestDb } from '@family-time/db/testing';
 import type { FastifyInstance } from 'fastify';
 import { readBuildInfo, type BuildInfo } from '../src/build.js';
 import type { QueryLogEntry } from '../src/routes/control.js';
+import type { ServerDeps } from '../src/server.js';
 import { buildServer } from '../src/server.js';
 
 export const NOW = new Date('2026-10-26T18:32:00Z');
@@ -31,8 +32,18 @@ export async function harness(
     build?: Partial<BuildInfo>;
     logLevel?: string;
     now?: Date;
+    /** A clock the test can move. Wins over `now`. */
+    clock?: () => Date;
+    vapidPublicKey?: string;
     notifyChange?: () => Promise<void>;
-    readQuerylog?: (limit: number) => Promise<QueryLogEntry[]>;
+    readQuerylog?: (limit: number, deviceId?: string) => Promise<QueryLogEntry[]>;
+    aiModel?: ServerDeps['aiModel'];
+    readWeather?: ServerDeps['readWeather'];
+    fetchClientMetadata?: ServerDeps['fetchClientMetadata'];
+    oidc?: ServerDeps['oidc'];
+    env?: NodeJS.ProcessEnv;
+    onAdminChange?: ServerDeps['onAdminChange'];
+    kioskUrl?: string;
   } = {},
 ): Promise<Harness> {
   const handle = await testDb({ migrated: options.migrated ?? true });
@@ -43,11 +54,19 @@ export async function harness(
   const app = await buildServer({
     db: handle.db,
     build,
-    now: () => at,
+    now: options.clock ?? (() => at),
+    ...(options.vapidPublicKey ? { vapidPublicKey: options.vapidPublicKey } : {}),
     logStream: logs,
     logLevel: options.logLevel ?? 'debug',
     ...(options.notifyChange ? { notifyChange: options.notifyChange } : {}),
     ...(options.readQuerylog ? { readQuerylog: options.readQuerylog } : {}),
+    ...(options.aiModel ? { aiModel: options.aiModel } : {}),
+    ...(options.readWeather ? { readWeather: options.readWeather } : {}),
+    ...(options.fetchClientMetadata ? { fetchClientMetadata: options.fetchClientMetadata } : {}),
+    ...(options.oidc ? { oidc: options.oidc } : {}),
+    ...(options.env ? { env: options.env } : {}),
+    ...(options.onAdminChange ? { onAdminChange: options.onAdminChange } : {}),
+    ...(options.kioskUrl ? { kioskUrl: options.kioskUrl } : {}),
   });
   return {
     app,

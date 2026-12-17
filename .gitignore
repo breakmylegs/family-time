@@ -16,12 +16,15 @@ dist/
 /contracts/out/
 /contracts/cache/
 /contracts/broadcast/
+/contracts/lib/
 
 # Local data and deploy state on the server
 /data/
 /backups/
 /.deploy/
 /deploy/.state/
+# The break-glass admin address for Besu's allowlist, only ever there for one restart.
+/deploy/besu/admin-allowlist
 
 # OS and editor
 .DS_Store

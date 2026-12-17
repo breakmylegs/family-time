@@ -1,0 +1,23 @@
+# The practice family (ADR 0033): a second site for the practice server, which only runs while
+# ./scripts/ft.sh practice start has it on. Add this block to the Caddyfile your Caddy container
+# reads, replace the hostname with the one in deploy/.state/practice.env, then reload Caddy. While
+# practice is off, Caddy answers 502 here, and nothing else is reachable through it.
+#
+# Its own hostname, so its sign-in cookies and passkeys can never be the real site's.
+
+practice.example.com {
+	encode zstd gzip
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Robots-Tag "noindex, nofollow"
+	}
+
+	@events path /api/events /api/events/*
+	reverse_proxy @events family-time-practice:3000 {
+		flush_interval -1
+	}
+
+	reverse_proxy family-time-practice:3000
+}

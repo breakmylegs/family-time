@@ -10,11 +10,18 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-if [ -f deploy/.state/network.env ]; then
+# LAN_IP, and the ledger choice if the owner made one (docs/setup/besu.md).
+for env in deploy/.state/network.env deploy/.state/ledger.env; do
+  [ -f "$env" ] || continue
+  # Only the two settings it is for, so it can never change LAN_IP, IMAGE_TAG or anything else.
+  if [ "$env" = deploy/.state/ledger.env ] && grep -Evq '^(#.*|LEDGER_ADAPTER=(postgres|besu)|COMPOSE_PROFILES=(ledger-besu|ai-local|ledger-besu,ai-local)|)$' "$env"; then
+    echo "deploy/.state/ledger.env may only hold LEDGER_ADAPTER=postgres|besu and COMPOSE_PROFILES=ledger-besu, ai-local or ledger-besu,ai-local (docs/setup/besu.md, docs/setup/ai-and-mcp.md)." >&2
+    exit 1
+  fi
   set -a
-  . deploy/.state/network.env
+  . "$env"
   set +a
-fi
+done
 
 current=$(cat deploy/.state/current 2>/dev/null || true)
 if [ -z "$current" ]; then
@@ -40,9 +47,15 @@ check() {
   fi
 }
 
-version=$(docker compose -f deploy/compose.yml --env-file deploy/.state/image.env exec -T api node -e \
+# Through the same compose() as update.sh, which also reads which AdGuard (ADR 0022).
+# shellcheck source=lib/deploy-lib.sh
+. scripts/lib/deploy-lib.sh
+export IMAGE_TAG=$current
+# Settings set in Admin (ADR 0035), as update.sh read them: the server's address, for one.
+admin_settings_read "$current"
+version=$(compose exec -T api node -e \
   "fetch('http://127.0.0.1:3000/version').then(r=>r.text()).then(t=>process.stdout.write(t))" 2>/dev/null || true)
-ready=$(docker compose -f deploy/compose.yml --env-file deploy/.state/image.env exec -T api node -e \
+ready=$(compose exec -T api node -e \
   "fetch('http://127.0.0.1:3000/readyz').then(r=>process.stdout.write(String(r.status)))" 2>/dev/null || true)
 
 echo

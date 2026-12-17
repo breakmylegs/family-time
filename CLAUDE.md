@@ -8,6 +8,7 @@ Self-hosted family screen time and rewards platform. V1 is one family's 16-week 
 - Mock (visual source of truth): `docs/design/mock-screens.html`, captures in `docs/design/screenshots/`.
 - Reuse report and how we build: `docs/reuse-report.md`. Current phase plan: `docs/plans/`.
 - Phased build. Plan each phase, wait for approval, stop at the end and report (brief Part 23).
+- Picking up from another session or machine: `HANDOVER.md` says where the work stands, what is waiting on the server, and how the owner wants work done.
 
 ## Commands (Windows laptop, Node 24, pnpm through corepack)
 
@@ -30,6 +31,7 @@ This laptop cannot run containers and cannot reach the servers. Containers are b
 - British English. 24-hour times, stored in UTC, shown in Europe/London.
 - No em dashes or en dashes anywhere, code included. Use "to" for ranges. `scripts/check-dashes.mjs` fails the gate.
 - Secrets live in `secrets/` (git-ignored, made by `scripts/init.sh`) and are read through `NAME_FILE`. Never gitleaks.
+- The repository is public (github.com/breakmylegs/family-time), history included. Never commit personal details: the family's real names, home or IP addresses, email addresses, keys, tokens or passwords. Use made-up names and example addresses (192.0.2.x, `*.example`). `scripts/check-secrets.mjs` guards the working tree in the gate; `node scripts/check-secrets.mjs --history` checks everything ever pushed.
 - Ask before: a dependency not in brief Part 17, anything touching the home network, router, DNS or other containers.
 
 ## Layout

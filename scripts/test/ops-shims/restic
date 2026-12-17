@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Fake restic for scripts/test/verify-ops.sh. A repository is a folder with a `config` file.
+# $SHIM_FAIL steps: snapshot check restore. `restore` writes the files a real snapshot holds.
+set -u
+echo "restic $*" >> "$SHIM_LOG"
+fails() { [[ ",${SHIM_FAIL:-}," == *",$1,"* ]]; }
+repo=""
+args=("$@")
+for i in "${!args[@]}"; do [ "${args[$i]}" = -r ] && repo=${args[$((i + 1))]}; done
+target=""
+for i in "${!args[@]}"; do [ "${args[$i]}" = --target ] && target=${args[$((i + 1))]}; done
+has() { [[ " $* " == *" $1 "* ]]; }
+
+# As restic 0.20 does: with no cache directory to be had, it will not open a repository (12 and 13
+# December, under systemd, which gives no HOME).
+if [ -z "${RESTIC_CACHE_DIR:-}" ] && [ -z "${XDG_CACHE_HOME:-}" ] && [ -z "${HOME:-}" ]; then
+  echo 'Fatal: unable to open cache: unable to locate cache directory: neither $XDG_CACHE_HOME nor $HOME are defined' >&2
+  exit 1
+fi
+# As restic does: a password file that is not there stops it at once (10 December: the keys snapshot
+# was given a path relative to a folder its password had been removed from).
+pwfile=""
+for i in "${!args[@]}"; do [ "${args[$i]}" = --password-file ] && pwfile=${args[$((i + 1))]}; done
+if [ -n "$pwfile" ] && [ ! -e "$pwfile" ]; then
+  echo "Fatal: Resolving password failed: $pwfile does not exist" >&2
+  exit 1
+fi
+
+case " $* " in
+  # As restic 0.20 answers: `wrongpw` for a repository that is there but will not open, `initfail`
+  # for one that cannot be made.
+  *" cat config "*)
+    if fails wrongpw; then echo "Fatal: wrong password or no key found" >&2; exit 1; fi
+    [ -f "$repo/config" ] && exit 0
+    printf 'Fatal: repository does not exist: unable to open config file: stat %s/config: no such file or directory\nIs there a repository at the following location?\n%s\n' "$repo" "$repo" >&2
+    exit 10 ;;
+  *" init "*)
+    if fails initfail; then echo "Fatal: create repository at $repo failed: mkdir $repo: permission denied" >&2; exit 1; fi
+    mkdir -p "$repo" && touch "$repo/config"; exit 0 ;;
+  *" backup --json "*) fails snapshot && exit 1; echo '{"message_type":"status"}'; echo '{"message_type":"summary","snapshot_id":"abcdef1234567890abcdef"}'; exit 0 ;;
+  # The keys snapshot (ADR 0035): what backup.env it holds, and never the keys repository's password.
+  *" backup --tag keys "*)
+    [ -f deploy/.state/backup.env ] && cp deploy/.state/backup.env "$SHIM_LOG.keysnap"
+    [ -e secrets/restic_keys_password ] && echo "LEAKED restic_keys_password" >> "$SHIM_LOG.keysnap"
+    exit 0 ;;
+  *" backup "*) exit 0 ;;
+  *" check "*) fails check && exit 1; exit 0 ;;
+  *" forget "*) exit 0 ;;
+  *" snapshots "*) exit 0 ;;
+  *" restore "*)
+    fails restore && exit 1
+    if [[ " $* " == *" --tag keys "* ]]; then
+      mkdir -p "$target/opt/ft/secrets" "$target/opt/ft/deploy/.state"
+      echo restored-pg > "$target/opt/ft/secrets/postgres_password"
+      echo restored-restic > "$target/opt/ft/secrets/restic_password"
+      printf 'BACKUP_REPO=/srv/data\nBACKUP_KEYS_REPO=/srv/keys\n' > "$target/opt/ft/deploy/.state/backup.env"
+      printf 'ADGUARD_MODE=external\nADGUARD_URL=http://192.0.2.53:3000\nADGUARD_USER=familytime\nADGUARD_CA=0\nADGUARD_ALLOW_UNTESTED=0\n' > "$target/opt/ft/deploy/.state/adguard.env"
+    else
+      d="$target/opt/ft/backups/staging"
+      mkdir -p "$d/conf"
+      head -c "${SHIM_DUMP_BYTES:-20000}" /dev/zero | tr '\0' 'x' > "$d/family_time.dump"
+      # $SHIM_NO_ADGUARD=1: a backup from an install whose AdGuard runs elsewhere (ADR 0022).
+      if [ "${SHIM_NO_ADGUARD:-0}" != 1 ]; then
+        echo "dns: {}" > "$d/conf/AdGuardHome.yaml"
+        tar -czf "$d/adguard-conf.tgz" -C "$d/conf" .
+      fi
+    fi
+    exit 0 ;;
+esac
+echo "fake restic: no rule for: $*" >&2
+exit 99

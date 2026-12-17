@@ -1,5 +1,7 @@
 @import 'tailwindcss';
 @import '@family-time/tokens/tokens.css';
+@import './app.css';
+@import './economy.css';
 
 /*
  * Colours, fonts and curves come from the shared tokens. These ADD names to Tailwind's theme; no
@@ -88,7 +90,7 @@ a,
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 50px;
+  min-height: 50px;
   padding: 0 18px;
   border-radius: 14px;
   font-size: 17px;
@@ -124,19 +126,16 @@ a,
 
 .field {
   width: 100%;
-  height: 50px;
+  min-height: 50px;
   padding: 0 14px;
   border-radius: 12px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--field-line);
   background: var(--surface);
   color: var(--ink);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .btn {
-    transition: none;
-  }
-  .btn:active {
-    transform: none;
+    transition-duration: 120ms;
   }
 }
