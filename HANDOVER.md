@@ -4,7 +4,7 @@ Written 15 December 2026 by the outgoing build session, because the laptop it ra
 
 ## Where the work stands
 
-- **Branch `phase-9`.** Everything is pushed; the latest commit there is the one to deploy. No local-only commits, branches or stashes exist. `main` has not had phase 9 merged. The server runs `a9755b0`.
+- **Branch `phase-9`, merged into `main` on 17 December 2026** (`b36e505`, the same files). Everything is pushed. The server stays on `phase-9` for now; switching it to `main` waits until the next phase is merged. The server ran `547f152` (0.15.1) on 16 December.
 - **Built since the last phase plan, each with an ADR, tests and a CHANGELOG line:**
   - ADR 0032: `measure.sh --baseline`, build concurrency, the bash health check. Its VM 114 follow-ups are moot: that VM is retired.
   - ADR 0033: the practice family (`./scripts/ft.sh practice start|stop|status|sync`, persona picker at `/practice`, its kiosk on 8181).
@@ -39,7 +39,11 @@ The server is an arm64 cloud VM reached over a VPN. AdGuard runs on home hardwar
 - **`./scripts/ft.sh practice start --hours 1`** gave the kiosk link on 8181, and the practice site answered through the proxy. `practice stop` removed it and its database.
 - **The lab's audit** now reports the practice route as "practice off (normal unless started)".
 
-**Still the owner's choice:** installing `family-time-practice.timer` (`docs/setup/practice.md`), so Admin's Start and Stop buttons work. Ask the owner first.
+**Asked of Home Ops on 17 December, with the owner's approval, waiting for their reports:**
+- **R-15:** deploy 0.15.2 (`phase-9` at `8e7e809`) straight away, not waiting for the usual window.
+- **R-16:** after that, install `family-time-practice.timer` (`docs/setup/practice.md`, step 3), so Admin's Start and Stop buttons work. The units expect the checkout at `/opt/family-time`.
+
+When the reports arrive, check that `update.sh` passed, that `/readyz` answers, that System shows 0.15.2, and that `list-timers` shows the practice timer with a clean service log.
 
 ## Open questions for the owner
 
